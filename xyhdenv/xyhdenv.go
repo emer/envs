@@ -2,171 +2,170 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package main
+package xyhdenv
+
+//go:generate core generate -add-types
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io/ioutil"
-	"math/rand"
-	"os"
 
-	"github.com/emer/emergent/env"
-	"github.com/emer/emergent/erand"
-	"github.com/emer/emergent/evec"
-	"github.com/emer/emergent/popcode"
-	"github.com/emer/etable/etensor"
-	"github.com/goki/gi/gi"
-	"github.com/goki/ki/ints"
-	"github.com/goki/ki/ki"
-	"github.com/goki/ki/kit"
-	"github.com/goki/mat32"
+	"cogentcore.org/core/math32"
+	"cogentcore.org/lab/base/randx"
+	"cogentcore.org/lab/tensor"
+	"github.com/emer/emergent/v2/env"
+	"github.com/emer/emergent/v2/popcode"
 )
 
 // XYHDEnv is a flat-world grid-based environment with XY position and Head Direction, adapted from fworld
 type XYHDEnv struct {
 
 	// name of this environment
-	Nm string `desc:"name of this environment"`
+	Name string
 
 	// description of this environment
-	Dsc string `desc:"description of this environment"`
+	Desc string
 
 	// update display -- turn off to make it faster
-	Disp bool `desc:"update display -- turn off to make it faster"`
+	Disp bool
 
 	// size of 2D world
-	Size evec.Vec2i `desc:"size of 2D world"`
+	Size math32.Vector2i
 
 	// size of patterns for mats, acts
-	PatSize evec.Vec2i `desc:"size of patterns for mats, acts"`
+	PatSize math32.Vector2i
 
 	// size of patterns for xy coordinates
-	PosSize evec.Vec2i `desc:"size of patterns for xy coordinates"`
+	PosSize math32.Vector2i
 
-	// [view: no-inline] 2D grid world, each cell is a material (mat)
-	World *etensor.Int `view:"no-inline" desc:"2D grid world, each cell is a material (mat)"`
+	// 2D grid world, each cell is a material (mat)
+	World *tensor.Int `display:"no-inline"`
 
-	// list of materials in the world, 0 = empty.  Any superpositions of states need to be discretely encoded, can be transformed through action rules
-	Mats []string `desc:"list of materials in the world, 0 = empty.  Any superpositions of states need to be discretely encoded, can be transformed through action rules"`
+	// list of materials in the world, 0 = empty.  Any superpositions of states
+	// need to be discretely encoded, can be transformed through action rules
+	Mats []string
 
 	// map of material name to index stored in world cell
-	MatMap map[string]int `desc:"map of material name to index stored in world cell"`
+	MatMap map[string]int
 
 	// index of material below which (inclusive) cannot move -- e.g., 1 for wall
-	BarrierIdx int `desc:"index of material below which (inclusive) cannot move -- e.g., 1 for wall"`
+	BarrierIdx int
 
 	// patterns for each material (must include Empty) and for each action
-	Pats map[string]*etensor.Float32 `desc:"patterns for each material (must include Empty) and for each action"`
+	Pats map[string]*tensor.Float32
 
 	// list of actions: starts with: Left, Right, Forward
-	Acts []string `desc:"list of actions: starts with: Left, Right, Forward"`
+	Acts []string
 
 	// action map of action names to indexes
-	ActMap map[string]int `desc:"action map of action names to indexes"`
+	ActMap map[string]int
 
 	// map of optional interoceptive and world-dynamic parameters -- cleaner to store in a map
-	Params map[string]float32 `desc:"map of optional interoceptive and world-dynamic parameters -- cleaner to store in a map"`
+	Params map[string]float32
 
 	// angle increment for rotation, in degrees -- defaults to 90
-	AngInc int `desc:"angle increment for rotation, in degrees -- defaults to 90"`
+	AngInc int
 
 	// total number of rotation angles in a circle
-	NRotAngles int `inactive:"+" desc:"total number of rotation angles in a circle"`
+	NRotAngles int `edit:"-"`
 
 	// for debugging, print out a trace of the action generation logic
-	TraceActGen bool `desc:"for debugging, print out a trace of the action generation logic"`
+	TraceActGen bool
 
 	// number of units in ring population codes
-	RingSize int `inactive:"+" desc:"number of units in ring population codes"`
+	RingSize int `edit:"-"`
 
 	// number of units in population codes
-	VesSize int `inactive:"+" desc:"number of units in population codes"`
+	VesSize int `edit:"-"`
 
 	// population code values, in normalized units
-	PopCode popcode.OneD `desc:"population code values, in normalized units"`
+	PopCode popcode.OneD
 
 	// 2d population code values, in normalized units
-	PopCode2d popcode.TwoD `desc:"2d population code values, in normalized units"`
+	PopCode2d popcode.TwoD
 
 	// angle population code values, in normalized units
-	AngCode popcode.Ring `desc:"angle population code values, in normalized units"`
+	AngCode popcode.Ring
+
+	// previous location of agent, floating point
+	PrevPosF math32.Vector2 `edit:"-"`
+
+	// previous location of agent, integer
+	PrevPosI math32.Vector2i `edit:"-"`
 
 	// current location of agent, floating point
-	PrevPosF mat32.Vec2 `inactive:"+" desc:"current location of agent, floating point"`
+	PosF math32.Vector2 `edit:"-"`
 
 	// current location of agent, integer
-	PrevPosI evec.Vec2i `inactive:"+" desc:"current location of agent, integer"`
+	PosI math32.Vector2i `edit:"-"`
 
-	// current location of agent, floating point
-	PosF mat32.Vec2 `inactive:"+" desc:"current location of agent, floating point"`
-
-	// current location of agent, integer
-	PosI evec.Vec2i `inactive:"+" desc:"current location of agent, integer"`
+	// previous angle, in degrees
+	PrevAngle int `edit:"-"`
 
 	// current angle, in degrees
-	PrevAngle int `inactive:"+" desc:"current angle, in degrees"`
-
-	// current angle, in degrees
-	Angle int `inactive:"+" desc:"current angle, in degrees"`
+	Angle int `edit:"-"`
 
 	// angle that we just rotated -- drives vestibular
-	RotAng int `inactive:"+" desc:"angle that we just rotated -- drives vestibular"`
+	RotAng int `edit:"-"`
 
 	// last action taken
-	Act int `inactive:"+" desc:"last action taken"`
+	Act int `edit:"-"`
 
 	// material at each right angle: front, right, left, back
-	ProxMats []int `desc:"material at each right angle: front, right, left, back"`
+	ProxMats []int
 
 	// coordinates for proximal grid points: front, right, left, back
-	ProxPos []evec.Vec2i `desc:"coordinates for proximal grid points: front, right, left, back"`
+	ProxPos []math32.Vector2i
 
 	// current rendered state tensors -- extensible map
-	CurStates map[string]*etensor.Float32 `desc:"current rendered state tensors -- extensible map"`
+	CurStates map[string]*tensor.Float32
 
 	// next rendered state tensors -- updated from actions
-	NextStates map[string]*etensor.Float32 `desc:"next rendered state tensors -- updated from actions"`
+	NextStates map[string]*tensor.Float32
 
-	// list of events, key is tick step, to check each step to drive refresh of consumables -- removed from this active list when complete
-	RefreshEvents map[int]*WEvent `desc:"list of events, key is tick step, to check each step to drive refresh of consumables -- removed from this active list when complete"`
+	// list of events, key is tick step, to check each step to drive refresh
+	// of consumables -- removed from this active list when complete
+	RefreshEvents map[int]*WEvent
 
 	// list of all events, key is tick step
-	AllEvents map[int]*WEvent `desc:"list of all events, key is tick step"`
+	AllEvents map[int]*WEvent
 
-	// [view: inline] current run of model as provided during Init
-	Run env.Ctr `view:"inline" desc:"current run of model as provided during Init"`
+	// current run of model as provided during Init
+	Run env.Counter `display:"inline"`
 
-	// [view: inline] increments over arbitrary fixed number of trials, for general stats-tracking
-	Epoch env.Ctr `view:"inline" desc:"increments over arbitrary fixed number of trials, for general stats-tracking"`
+	// increments over arbitrary fixed number of trials, for general stats-tracking
+	Epoch env.Counter `display:"inline"`
 
-	// [view: inline] increments for each step of world, loops over epochs -- for general stats-tracking independent of env state
-	Trial env.Ctr `view:"inline" desc:"increments for each step of world, loops over epochs -- for general stats-tracking independent of env state"`
+	// increments for each step of world, loops over epochs -- for general
+	// stats-tracking independent of env state
+	Trial env.Counter `display:"inline"`
 
-	// [view: monolithic time counter -- counts up time every step -- used for refreshing world state]
-	Tick env.Ctr `view:"monolithic time counter -- counts up time every step -- used for refreshing world state"`
+	// monolithic time counter -- counts up time every step -- used for refreshing world state
+	Tick env.Counter `display:"inline"`
 
-	// [view: arbitrary counter for steps within a scene -- resets at consumption event]
-	Event env.Ctr `view:"arbitrary counter for steps within a scene -- resets at consumption event"`
+	// arbitrary counter for steps within a scene -- resets at consumption event
+	Event env.Counter `display:"inline"`
 
-	// [view: arbitrary counter incrementing over a coherent sequence of events: e.g., approaching food -- increments at consumption]
-	Scene env.Ctr `view:"arbitrary counter incrementing over a coherent sequence of events: e.g., approaching food -- increments at consumption"`
+	// arbitrary counter incrementing over a coherent sequence of events:
+	// e.g., approaching food -- increments at consumption
+	Scene env.Counter `display:"inline"`
 
-	// [view: arbitrary counter incrementing over scenes within larger episode: feeding, drinking, exploring, etc]
-	Episode env.Ctr `view:"arbitrary counter incrementing over scenes within larger episode: feeding, drinking, exploring, etc"`
+	// arbitrary counter incrementing over scenes within larger episode:
+	// feeding, drinking, exploring, etc
+	Episode env.Counter `display:"inline"`
+
+	// random number generator for the env -- all random calls must use this
+	Rand randx.Rand `display:"-"`
+
+	// random seed multiplier for the run counter: seed = RunRandSeed * (run+1)
+	RunRandSeed int64 `edit:"-"`
 }
 
-var KiT_XYHDEnv = kit.Types.AddType(&XYHDEnv{}, XYHDEnvProps)
-
-func (ev *XYHDEnv) Name() string { return ev.Nm }
-func (ev *XYHDEnv) Desc() string { return ev.Dsc }
+func (ev *XYHDEnv) Label() string { return ev.Name }
 
 // Config configures the world
 func (ev *XYHDEnv) Config(ntrls int) {
-	ev.Nm = "Demo"
-	ev.Dsc = "Example world with xy coordinate system and head direction"
+	ev.Name = "Demo"
+	ev.Desc = "Example world with xy coordinate system and head direction"
 	ev.Mats = []string{"Empty", "Wall"}
 	ev.BarrierIdx = 1
 	ev.Acts = []string{"Left", "Right", "Forward"}
@@ -192,6 +191,11 @@ func (ev *XYHDEnv) Config(ntrls int) {
 
 	ev.Trial.Max = ntrls
 
+	if ev.RunRandSeed == 0 {
+		ev.RunRandSeed = 173
+	}
+	randx.InitSysRand(&ev.Rand, ev.RunRandSeed)
+
 	ev.ConfigPats()
 	ev.ConfigImpl()
 
@@ -202,18 +206,14 @@ func (ev *XYHDEnv) Config(ntrls int) {
 
 // ConfigPats configures the bit pattern representations of mats and acts
 func (ev *XYHDEnv) ConfigPats() {
-	ev.Pats = make(map[string]*etensor.Float32)
+	ev.Pats = make(map[string]*tensor.Float32)
 	for _, m := range ev.Mats {
-		t := &etensor.Float32{}
-		t.SetShape([]int{ev.PatSize.Y, ev.PatSize.X}, nil, []string{"Y", "X"})
-		ev.Pats[m] = t
+		ev.Pats[m] = tensor.NewFloat32(int(ev.PatSize.Y), int(ev.PatSize.X))
 	}
 	for _, a := range ev.Acts {
-		t := &etensor.Float32{}
-		t.SetShape([]int{ev.PatSize.Y, ev.PatSize.X}, nil, []string{"Y", "X"})
-		ev.Pats[a] = t
+		ev.Pats[a] = tensor.NewFloat32(int(ev.PatSize.Y), int(ev.PatSize.X))
 	}
-	ev.OpenPats("pats.json") // hand crafted..
+	ev.OpenPatsFS(embedFS, "pats.json") // hand crafted..
 }
 
 // ConfigImpl does the automatic parts of configuration
@@ -221,42 +221,21 @@ func (ev *XYHDEnv) ConfigPats() {
 func (ev *XYHDEnv) ConfigImpl() {
 	ev.NRotAngles = (360 / ev.AngInc) + 1
 
-	ev.World = &etensor.Int{}
-	ev.World.SetShape([]int{ev.Size.Y, ev.Size.X}, nil, []string{"Y", "X"})
+	ev.World = tensor.NewInt(int(ev.Size.Y), int(ev.Size.X))
 
 	ev.ProxMats = make([]int, 4)
-	ev.ProxPos = make([]evec.Vec2i, 4)
+	ev.ProxPos = make([]math32.Vector2i, 4)
 
-	ev.CurStates = make(map[string]*etensor.Float32)
-	ev.NextStates = make(map[string]*etensor.Float32)
+	ev.CurStates = make(map[string]*tensor.Float32)
+	ev.NextStates = make(map[string]*tensor.Float32)
 
-	ps := &etensor.Float32{}
-	ps.SetShape([]int{1, 4, 2, 1}, nil, []string{"1", "Pos", "OnOff", "1"})
-	ev.NextStates["ProxSoma"] = ps
-
-	ag := &etensor.Float32{}
-	ag.SetShape([]int{1, ev.RingSize}, nil, []string{"1", "Pop"})
-	ev.NextStates["Angle"] = ag
-
-	prevag := &etensor.Float32{}
-	prevag.SetShape([]int{1, ev.RingSize}, nil, []string{"1", "Pop"})
-	ev.NextStates["PrevAngle"] = prevag
-
-	vs := &etensor.Float32{}
-	vs.SetShape([]int{1, ev.VesSize}, nil, []string{"1", "Pop"})
-	ev.NextStates["Vestibular"] = vs
-
-	xy := &etensor.Float32{}
-	xy.SetShape([]int{ev.PosSize.Y, ev.PosSize.X}, nil, []string{"Y", "X"})
-	ev.NextStates["Position"] = xy
-
-	prevxy := &etensor.Float32{}
-	prevxy.SetShape([]int{ev.PosSize.Y, ev.PosSize.X}, nil, []string{"Y", "X"})
-	ev.NextStates["PrevPosition"] = prevxy
-
-	av := &etensor.Float32{}
-	av.SetShape([]int{ev.PatSize.Y, ev.PatSize.X}, nil, []string{"Y", "X"})
-	ev.NextStates["Action"] = av
+	ev.NextStates["ProxSoma"] = tensor.NewFloat32(1, 4, 2, 1)
+	ev.NextStates["Angle"] = tensor.NewFloat32(1, ev.RingSize)
+	ev.NextStates["PrevAngle"] = tensor.NewFloat32(1, ev.RingSize)
+	ev.NextStates["Vestibular"] = tensor.NewFloat32(1, ev.VesSize)
+	ev.NextStates["Position"] = tensor.NewFloat32(int(ev.PosSize.Y), int(ev.PosSize.X))
+	ev.NextStates["PrevPosition"] = tensor.NewFloat32(int(ev.PosSize.Y), int(ev.PosSize.X))
+	ev.NextStates["Action"] = tensor.NewFloat32(int(ev.PatSize.Y), int(ev.PatSize.X))
 
 	ev.CopyNextToCur() // get CurStates from NextStates
 
@@ -268,25 +247,22 @@ func (ev *XYHDEnv) ConfigImpl() {
 	for i, m := range ev.Acts {
 		ev.ActMap[m] = i
 	}
-
-	ev.Run.Scale = env.Run
-	ev.Epoch.Scale = env.Epoch
-	ev.Trial.Scale = env.Trial
-	ev.Tick.Scale = env.Tick
-	ev.Event.Scale = env.Event
-	ev.Scene.Scale = env.Scene
-	ev.Episode.Scale = env.Episode
 }
 
 func (ev *XYHDEnv) Validate() error {
-	if ev.Size.IsNil() {
-		return fmt.Errorf("XYHDEnv: %v has size == 0 -- need to Config", ev.Nm)
+	if ev.Size == (math32.Vector2i{}) {
+		return fmt.Errorf("XYHDEnv: %v has size == 0 -- need to Config", ev.Name)
 	}
 	return nil
 }
 
-func (ev *XYHDEnv) State(element string) etensor.Tensor {
-	return ev.CurStates[element]
+// State returns the given current state tensor, or nil if not found.
+func (ev *XYHDEnv) State(element string) tensor.Values {
+	st, ok := ev.CurStates[element]
+	if !ok {
+		return nil
+	}
+	return st
 }
 
 // String returns the current state as a string
@@ -294,8 +270,13 @@ func (ev *XYHDEnv) String() string {
 	return fmt.Sprintf("Evt_%d_Pos_%d_%d_Ang_%d_Act_%s", ev.Event.Cur, ev.PosI.X, ev.PosI.Y, ev.Angle, ev.Acts[ev.Act])
 }
 
-// Init is called to restart environment
+// Init is called to restart environment, re-seeding the random
+// number generator based on the run.
 func (ev *XYHDEnv) Init(run int) {
+	if ev.RunRandSeed == 0 {
+		ev.RunRandSeed = 173
+	}
+	randx.InitSysRand(&ev.Rand, ev.RunRandSeed*(int64(run)+1))
 
 	// note: could gen a new random world too..
 	//ev.OpenWorld("world.tsv")
@@ -314,7 +295,7 @@ func (ev *XYHDEnv) Init(run int) {
 	ev.Event.Cur = -1
 
 	ev.PosI = ev.Size.DivScalar(2) // start in middle -- could be random..
-	ev.PosF = ev.PosI.ToVec2()
+	ev.PosF = Vec2iToVec2(ev.PosI)
 	for i := 0; i < 4; i++ {
 		ev.ProxMats[i] = 0
 	}
@@ -327,99 +308,13 @@ func (ev *XYHDEnv) Init(run int) {
 }
 
 // SetWorld sets given mat at given point coord in world
-func (ev *XYHDEnv) SetWorld(p evec.Vec2i, mat int) {
-	ev.World.Set([]int{p.Y, p.X}, mat)
+func (ev *XYHDEnv) SetWorld(p math32.Vector2i, mat int) {
+	ev.World.Set(mat, int(p.Y), int(p.X))
 }
 
 // GetWorld returns mat at given point coord in world
-func (ev *XYHDEnv) GetWorld(p evec.Vec2i) int {
-	return ev.World.Value([]int{p.Y, p.X})
-}
-
-////////////////////////////////////////////////////////////////////
-// I/O
-
-// SaveWorld saves the world to a tsv file with empty string for empty cells
-func (ev *XYHDEnv) SaveWorld(filename gi.FileName) error {
-	fp, err := os.Create(string(filename))
-	if err != nil {
-		fmt.Println("Error creating file:", err)
-		return err
-	}
-	defer fp.Close()
-	bw := bufio.NewWriter(fp)
-	for y := 0; y < ev.Size.Y; y++ {
-		for x := 0; x < ev.Size.X; x++ {
-			mat := ev.World.Value([]int{y, x})
-			ms := ev.Mats[mat]
-			if ms == "Empty" {
-				ms = ""
-			}
-			bw.WriteString(ms + "\t")
-		}
-		bw.WriteString("\n")
-	}
-	bw.Flush()
-	return nil
-}
-
-// OpenWorld loads the world from a tsv file with empty string for empty cells
-func (ev *XYHDEnv) OpenWorld(filename gi.FileName) error {
-	fp, err := os.Open(string(filename))
-	if err != nil {
-		fmt.Println("Error opening file:", err)
-		return err
-	}
-	defer fp.Close()
-	ev.World.SetZeros()
-	scan := bufio.NewScanner(fp)
-	for y := 0; y < ev.Size.Y; y++ {
-		if !scan.Scan() {
-			break
-		}
-		ln := scan.Bytes()
-		sz := len(ln)
-		if sz == 0 {
-			break
-		}
-		sp := bytes.Split(ln, []byte("\t"))
-		sz = ints.MinInt(ev.Size.X, len(sp)-1)
-		for x := 0; x < ev.Size.X; x++ {
-			ms := string(sp[x])
-			if ms == "" {
-				continue
-			}
-			mi, ok := ev.MatMap[ms]
-			if !ok {
-				fmt.Printf("Mat not found: %s\n", ms)
-			} else {
-				ev.World.Set([]int{y, x}, mi)
-			}
-		}
-	}
-	return nil
-}
-
-// SavePats saves the patterns
-func (ev *XYHDEnv) SavePats(filename gi.FileName) error {
-	jenc, _ := json.MarshalIndent(ev.Pats, "", " ")
-	return ioutil.WriteFile(string(filename), jenc, 0644)
-}
-
-// OpenPats opens the patterns
-func (ev *XYHDEnv) OpenPats(filename gi.FileName) error {
-	fp, err := os.Open(string(filename))
-	if err != nil {
-		fmt.Println("Error opening file:", err)
-		return err
-	}
-	defer fp.Close()
-	b, err := ioutil.ReadAll(fp)
-	err = json.Unmarshal(b, &ev.Pats)
-	if err != nil {
-		fmt.Println(err)
-	}
-	return err
+func (ev *XYHDEnv) GetWorld(p math32.Vector2i) int {
+	return ev.World.Value(int(p.Y), int(p.X))
 }
 
 // AngMod returns angle modulo within 360 degrees
@@ -434,14 +329,14 @@ func AngMod(ang int) int {
 
 // AngVec returns the incremental vector to use for given angle, in deg
 // such that the largest value is 1.
-func AngVec(ang int) mat32.Vec2 {
-	a := mat32.DegToRad(float32(AngMod(ang)))
-	v := mat32.Vec2{mat32.Cos(a), mat32.Sin(a)}
+func AngVec(ang int) math32.Vector2 {
+	a := math32.DegToRad(float32(AngMod(ang)))
+	v := math32.Vec2(math32.Cos(a), math32.Sin(a))
 	return NormVecLine(v)
 }
 
-// NormVec normalize vector for drawing a line
-func NormVecLine(v mat32.Vec2) mat32.Vec2 {
+// NormVecLine normalize vector for drawing a line
+func NormVecLine(v math32.Vector2) math32.Vector2 {
 	av := v.Abs()
 	if av.X > av.Y {
 		v = v.DivScalar(av.X)
@@ -451,17 +346,26 @@ func NormVecLine(v mat32.Vec2) mat32.Vec2 {
 	return v
 }
 
+// Vec2iToVec2 converts an integer vector to a floating point one.
+func Vec2iToVec2(v math32.Vector2i) math32.Vector2 {
+	return math32.Vec2(float32(v.X), float32(v.Y))
+}
+
+// Vec2ToVec2iRound converts a floating point vector to an integer one, rounding.
+func Vec2ToVec2iRound(v math32.Vector2) math32.Vector2i {
+	return math32.Vec2i(int(math32.Round(v.X)), int(math32.Round(v.Y)))
+}
+
 // NextVecPoint returns the next grid point along vector,
 // from given current floating and grid points.  v is normalized
 // such that the largest value is 1.
-func NextVecPoint(cp, v mat32.Vec2) (mat32.Vec2, evec.Vec2i) {
+func NextVecPoint(cp, v math32.Vector2) (math32.Vector2, math32.Vector2i) {
 	n := cp.Add(v)
-	g := evec.NewVec2iFmVec2Round(n)
+	g := Vec2ToVec2iRound(n)
 	return n, g
 }
 
-////////////////////////////////////////////////////////////////////
-// Vision
+////////  Vision
 
 // ScanProx scan the proximal space around the agent
 func (ev *XYHDEnv) ScanProx() {
@@ -474,36 +378,35 @@ func (ev *XYHDEnv) ScanProx() {
 	}
 }
 
-////////////////////////////////////////////////////////////////////
-// Actions
+////////  Actions
 
 // WEvent records an event
 type WEvent struct {
 
 	// tick when event happened
-	Tick int `desc:"tick when event happened"`
+	Tick int
 
 	// discrete integer grid position where event happened
-	PosI evec.Vec2i `desc:"discrete integer grid position where event happened"`
+	PosI math32.Vector2i
 
 	// floating point grid position where event happened
-	PosF mat32.Vec2 `desc:"floating point grid position where event happened"`
+	PosF math32.Vector2
 
 	// angle pointing when event happened
-	Angle int `desc:"angle pointing when event happened"`
+	Angle int
 
 	// action that took place
-	Act int `desc:"action that took place"`
+	Act int
 
 	// material that was involved (front fovea mat)
-	Mat int `desc:"material that was involved (front fovea mat)"`
+	Mat int
 
 	// position of material involved in event
-	MatPos evec.Vec2i `desc:"position of material involved in event"`
+	MatPos math32.Vector2i
 }
 
 // NewEvent returns new event with current state and given act, mat
-func (ev *XYHDEnv) NewEvent(act, mat int, matpos evec.Vec2i) *WEvent {
+func (ev *XYHDEnv) NewEvent(act, mat int, matpos math32.Vector2i) *WEvent {
 	return &WEvent{Tick: ev.Tick.Cur, PosI: ev.PosI, PosF: ev.PosF, Angle: ev.Angle, Act: act, Mat: mat, MatPos: matpos}
 }
 
@@ -516,24 +419,15 @@ func (ev *XYHDEnv) AddNewEventRefresh(wev *WEvent) {
 
 // TakeAct takes the action, updates state
 func (ev *XYHDEnv) TakeAct(act int) {
-	//as := ""
-	//if act >= len(ev.Acts) || act < 0 {
-	//	as = "Stay"
-	//} else {
-	//	as = ev.Acts[act]
-	//}
-
 	as := ev.Acts[act]
 	ev.RotAng = 0
 
 	nmat := len(ev.Mats)
-	frmat := ints.MinInt(ev.ProxMats[0], nmat)
-	//behmat := ev.ProxMats[3] // behind
+	frmat := min(ev.ProxMats[0], nmat)
 
 	ev.PrevPosF, ev.PrevPosI = ev.PosF, ev.PosI
 	ev.PrevAngle = ev.Angle
 	switch as {
-	//case "Stay":
 	case "Left":
 		ev.RotAng = ev.AngInc
 		ev.Angle = AngMod(ev.Angle + ev.RotAng)
@@ -547,11 +441,6 @@ func (ev *XYHDEnv) TakeAct(act int) {
 		} else {
 			ev.PosF, ev.PosI = NextVecPoint(ev.PosF, AngVec(ev.Angle))
 		}
-		//case "Backward":
-		//	if behmat > 0 && behmat <= ev.BarrierIdx {
-		//	} else {
-		//		ev.PosF, ev.PosI = NextVecPoint(ev.PosF, AngVec(AngMod(ev.Angle+180)))
-		//	}
 	}
 	ev.ScanProx()
 
@@ -564,9 +453,9 @@ func (ev *XYHDEnv) RenderProxSoma() {
 	ps.SetZeros()
 	for i := 0; i < 4; i++ {
 		if ev.ProxMats[i] != 0 {
-			ps.Set([]int{0, i, 0, 0}, 1) // on
+			ps.Set(1, 0, i, 0, 0) // on
 		} else {
-			ps.Set([]int{0, i, 1, 0}, 1) // off
+			ps.Set(1, 0, i, 1, 0) // off
 		}
 	}
 }
@@ -576,39 +465,17 @@ func (ev *XYHDEnv) RenderAngle(statenm string, angle int) {
 	as := ev.NextStates[statenm]
 	av := (float32(angle) / 360.0)
 	ev.AngCode.Encode(&as.Values, av, ev.RingSize)
-
-	//as.SetZeros()
-	//if angle == 0 || angle == 360 {
-	//	as.Values = []float32{0, 1, 0, 1}
-	//} else if angle == 90 {
-	//	as.Values = []float32{0, 0, 1, 1}
-	//} else if angle == 180 {
-	//	as.Values = []float32{1, 0, 1, 0}
-	//} else if angle == 270 {
-	//	as.Values = []float32{1, 1, 0, 0}
-	//}
-
 }
 
-// RenderVestib renders vestibular state
+// RenderVestibular renders vestibular state
 func (ev *XYHDEnv) RenderVestibular() {
 	vs := ev.NextStates["Vestibular"]
 	nv := 0.5*(float32(-ev.RotAng)/90) + 0.5
 	ev.PopCode.Encode(&vs.Values, nv, ev.VesSize, false)
-
-	//vs.SetZeros()
-	//if ev.RotAng == -90 {
-	//	vs.Values = []float32{1, 0, 0}
-	//} else if ev.RotAng == 0 {
-	//	vs.Values = []float32{0, 1, 0}
-	//} else if ev.RotAng == 90 {
-	//	vs.Values = []float32{0, 0, 1}
-	//}
-
 }
 
 // RenderPosition renders position using 2d popcode
-func (ev *XYHDEnv) RenderPosition(statenm string, posf mat32.Vec2) {
+func (ev *XYHDEnv) RenderPosition(statenm string, posf math32.Vector2) {
 	xy := ev.NextStates[statenm]
 	pv := posf
 	pv.X /= float32(ev.Size.X) - 2
@@ -644,7 +511,7 @@ func (ev *XYHDEnv) CopyNextToCur() {
 	for k, ns := range ev.NextStates {
 		cs, ok := ev.CurStates[k]
 		if !ok {
-			cs = ns.Clone().(*etensor.Float32)
+			cs = ns.Clone().(*tensor.Float32)
 			ev.CurStates[k] = cs
 		} else {
 			cs.CopyFrom(ns)
@@ -664,7 +531,8 @@ func (ev *XYHDEnv) Step() bool {
 	return true
 }
 
-func (ev *XYHDEnv) Action(action string, nop etensor.Tensor) {
+// Action takes the given named action. The tensor argument is unused.
+func (ev *XYHDEnv) Action(action string, nop tensor.Values) {
 	a, ok := ev.ActMap[action]
 	if !ok {
 		fmt.Printf("Action not recognized: %s\n", action)
@@ -674,97 +542,31 @@ func (ev *XYHDEnv) Action(action string, nop etensor.Tensor) {
 	ev.TakeAct(ev.Act)
 }
 
-func (ev *XYHDEnv) Counter(scale env.TimeScales) (cur, prv int, chg bool) {
-	switch scale {
-	case env.Run:
-		return ev.Run.Query()
-	case env.Epoch:
-		return ev.Epoch.Query()
-	case env.Trial:
-		return ev.Trial.Query()
-	case env.Tick:
-		return ev.Tick.Query()
-	case env.Event:
-		return ev.Event.Query()
-	case env.Scene:
-		return ev.Scene.Query()
-	case env.Episode:
-		return ev.Episode.Query()
-	}
-	return -1, -1, false
-}
-
 // Compile-time check that implements Env interface
 var _ env.Env = (*XYHDEnv)(nil)
 
-var XYHDEnvProps = ki.Props{
-	"ToolBar": ki.PropSlice{
-		{"OpenWorld", ki.Props{
-			"label": "Open World...",
-			"icon":  "file-open",
-			"desc":  "Open World from tsv file",
-			"Args": ki.PropSlice{
-				{"File Name", ki.Props{
-					"ext": ".tsv",
-				}},
-			},
-		}},
-		{"SaveWorld", ki.Props{
-			"label": "Save World...",
-			"icon":  "file-save",
-			"desc":  "Save World to tsv file",
-			"Args": ki.PropSlice{
-				{"File Name", ki.Props{
-					"ext": ".tsv",
-				}},
-			},
-		}},
-		{"OpenPats", ki.Props{
-			"label": "Open Pats...",
-			"icon":  "file-open",
-			"desc":  "Open pats from json file",
-			"Args": ki.PropSlice{
-				{"File Name", ki.Props{
-					"ext": ".json",
-				}},
-			},
-		}},
-		{"SavePats", ki.Props{
-			"label": "Save Pats...",
-			"icon":  "file-save",
-			"desc":  "Save pats to json file",
-			"Args": ki.PropSlice{
-				{"File Name", ki.Props{
-					"ext": ".json",
-				}},
-			},
-		}},
-	},
-}
-
-////////////////////////////////////////////////////////////////////
-// Render world
+////////  Render world
 
 // WorldLineHoriz draw horizontal line
-func (ev *XYHDEnv) WorldLineHoriz(st, ed evec.Vec2i, mat int) {
-	sx := ints.MinInt(st.X, ed.X)
-	ex := ints.MaxInt(st.X, ed.X)
+func (ev *XYHDEnv) WorldLineHoriz(st, ed math32.Vector2i, mat int) {
+	sx := min(st.X, ed.X)
+	ex := max(st.X, ed.X)
 	for x := sx; x <= ex; x++ {
-		ev.World.Set([]int{st.Y, x}, mat)
+		ev.World.Set(mat, int(st.Y), int(x))
 	}
 }
 
 // WorldLineVert draw vertical line
-func (ev *XYHDEnv) WorldLineVert(st, ed evec.Vec2i, mat int) {
-	sy := ints.MinInt(st.Y, ed.Y)
-	ey := ints.MaxInt(st.Y, ed.Y)
+func (ev *XYHDEnv) WorldLineVert(st, ed math32.Vector2i, mat int) {
+	sy := min(st.Y, ed.Y)
+	ey := max(st.Y, ed.Y)
 	for y := sy; y <= ey; y++ {
-		ev.World.Set([]int{y, st.X}, mat)
+		ev.World.Set(mat, int(y), int(st.X))
 	}
 }
 
 // WorldLine draw line in world with given mat
-func (ev *XYHDEnv) WorldLine(st, ed evec.Vec2i, mat int) {
+func (ev *XYHDEnv) WorldLine(st, ed math32.Vector2i, mat int) {
 	di := ed.Sub(st)
 
 	if di.X == 0 {
@@ -776,16 +578,16 @@ func (ev *XYHDEnv) WorldLine(st, ed evec.Vec2i, mat int) {
 		return
 	}
 
-	dv := di.ToVec2()
+	dv := Vec2iToVec2(di)
 	dst := dv.Length()
 	v := NormVecLine(dv)
-	op := st.ToVec2()
+	op := Vec2iToVec2(st)
 	cp := op
-	gp := evec.Vec2i{}
+	gp := math32.Vector2i{}
 	for {
 		cp, gp = NextVecPoint(cp, v)
 		ev.SetWorld(gp, mat)
-		d := cp.DistTo(op) // not very efficient, but works.
+		d := cp.DistanceTo(op) // not very efficient, but works.
 		if d >= dst {
 			break
 		}
@@ -796,23 +598,22 @@ func (ev *XYHDEnv) WorldLine(st, ed evec.Vec2i, mat int) {
 func (ev *XYHDEnv) WorldRandom(n, mat int) {
 	cnt := 0
 	for cnt < n {
-		px := rand.Intn(ev.Size.X)
-		py := rand.Intn(ev.Size.Y)
-		ix := []int{py, px}
-		cm := ev.World.Value(ix)
+		px := ev.Rand.Intn(int(ev.Size.X))
+		py := ev.Rand.Intn(int(ev.Size.Y))
+		cm := ev.World.Value(py, px)
 		if cm == 0 {
-			ev.World.Set(ix, mat)
+			ev.World.Set(mat, py, px)
 			cnt++
 		}
 	}
 }
 
 // WorldRect draw rectangle in world with given mat
-func (ev *XYHDEnv) WorldRect(st, ed evec.Vec2i, mat int) {
-	ev.WorldLineHoriz(st, evec.Vec2i{ed.X, st.Y}, mat)
-	ev.WorldLineHoriz(evec.Vec2i{st.X, ed.Y}, evec.Vec2i{ed.X, ed.Y}, mat)
-	ev.WorldLineVert(st, evec.Vec2i{st.X, ed.Y}, mat)
-	ev.WorldLineVert(evec.Vec2i{ed.X, st.Y}, evec.Vec2i{ed.X, ed.Y}, mat)
+func (ev *XYHDEnv) WorldRect(st, ed math32.Vector2i, mat int) {
+	ev.WorldLineHoriz(st, math32.Vector2i{X: ed.X, Y: st.Y}, mat)
+	ev.WorldLineHoriz(math32.Vector2i{X: st.X, Y: ed.Y}, math32.Vector2i{X: ed.X, Y: ed.Y}, mat)
+	ev.WorldLineVert(st, math32.Vector2i{X: st.X, Y: ed.Y}, mat)
+	ev.WorldLineVert(math32.Vector2i{X: ed.X, Y: st.Y}, math32.Vector2i{X: ed.X, Y: ed.Y}, mat)
 }
 
 // GenWorld generates a world -- edit to create in way desired
@@ -820,12 +621,7 @@ func (ev *XYHDEnv) GenWorld() {
 	wall := ev.MatMap["Wall"]
 	ev.World.SetZeros()
 	// always start with a wall around the entire world -- no seeing the turtles..
-	ev.WorldRect(evec.Vec2i{0, 0}, evec.Vec2i{ev.Size.X - 1, ev.Size.Y - 1}, wall)
-	//ev.WorldRect(evec.Vec2i{20, 20}, evec.Vec2i{40, 40}, wall)
-	//ev.WorldRect(evec.Vec2i{60, 60}, evec.Vec2i{80, 80}, wall)
-	//
-	//ev.WorldLine(evec.Vec2i{60, 20}, evec.Vec2i{80, 40}, wall) // double-thick lines = no leak
-	//ev.WorldLine(evec.Vec2i{60, 19}, evec.Vec2i{80, 39}, wall)
+	ev.WorldRect(math32.Vec2i(0, 0), math32.Vec2i(int(ev.Size.X)-1, int(ev.Size.Y)-1), wall)
 
 	// don't put anything in center starting point
 	ctr := ev.Size.DivScalar(2)
@@ -835,8 +631,7 @@ func (ev *XYHDEnv) GenWorld() {
 	ev.SetWorld(ctr, 0)
 }
 
-////////////////////////////////////////////////////////////////////
-// Subcortex / Instinct
+////////  Subcortex / Instinct
 
 // ActGenTrace prints trace of act gen if enabled
 func (ev *XYHDEnv) ActGenTrace(desc string, act int) {
@@ -854,19 +649,19 @@ func (ev *XYHDEnv) ActGen() int {
 	right := ev.ActMap["Right"]
 
 	nmat := len(ev.Mats)
-	frmat := ints.MinInt(ev.ProxMats[0], nmat)
-	rmat := ints.MinInt(ev.ProxMats[1], nmat)
-	lmat := ints.MinInt(ev.ProxMats[2], nmat)
+	frmat := min(ev.ProxMats[0], nmat)
+	rmat := min(ev.ProxMats[1], nmat)
+	lmat := min(ev.ProxMats[2], nmat)
 
 	rlp := float64(.5)
 	rlact := left
-	if erand.BoolP(rlp, -1) {
+	if randx.BoolP(rlp, ev.Rand) {
 		rlact = right
 	}
 	rlps := fmt.Sprintf("%.3g", rlp)
 
 	lastact := ev.Act
-	frnd := rand.Float32()
+	frnd := ev.Rand.Float32()
 
 	act := ev.ActMap["Forward"] // default
 
@@ -888,9 +683,6 @@ func (ev *XYHDEnv) ActGen() int {
 		}
 	default: // random explore -- nothing obvious
 		switch {
-		//case frnd < 0.25:
-		//	act = lastact // continue
-		//	ev.ActGenTrace("repeat last act", act)
 		case frnd < 0.15:
 			if lmat == wall {
 				act = right
@@ -909,32 +701,5 @@ func (ev *XYHDEnv) ActGen() int {
 			ev.ActGenTrace("go", act)
 		}
 	}
-
-	// when L/R doesn't contain forward
-	//switch {
-	//case frmat == wall:
-	//	if lastact == left || lastact == right {
-	//		act = lastact // keep going
-	//		ev.ActGenTrace("at wall, keep turning", act)
-	//	} else {
-	//		act = rlact
-	//		ev.ActGenTrace(fmt.Sprintf("at wall, rlp: %s, turn", rlps), act)
-	//	}
-	//default: // random explore -- nothing obvious
-	//	switch {
-	//	//case frnd < 0.25:
-	//	//	act = lastact // continue
-	//	//	ev.ActGenTrace("repeat last act", act)
-	//	case frnd < 0.15:
-	//		act = left
-	//		ev.ActGenTrace("turn", act)
-	//	case frnd < 0.3:
-	//		act = right
-	//		ev.ActGenTrace("turn", act)
-	//	default:
-	//		ev.ActGenTrace("go", act)
-	//	}
-	//}
-
 	return act
 }

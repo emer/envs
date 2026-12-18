@@ -32,6 +32,18 @@ There are 4 discrete movement actions, plus any additional optional interaction 
 
 This environment thus supports a rich, extensible, ecologically-based framework in which to explore the temporally-extended pursuit of basic survival goals.
 
+# Usage
+
+`fworld` is a library package (`github.com/emer/envs/v2/fworld`) implementing the emergent v2 `env.Env` interface (`Init(run)`, `Step()`, `State(name)`, `String()`, `Label()`), plus agent-style methods:
+
+* `Config(ntrls)` configures the world, generating a new world via `GenWorld()` which is saved as `InitWorld`; `Init(run)` restores `World` from `InitWorld` (`OpenWorld` also sets `InitWorld`).
+* `Action(name, nil)` takes the named action, rendering the resulting state into `NextStates`, which become the current `State` on the next `Step()`.
+* `ActGen()` returns an "instinctive" action index based on simple heuristics.
+
+The hand-crafted bit patterns for materials and actions in `pats.json` are embedded in the package; `OpenPats` / `SavePats` read / write other pattern files in the same JSON format. All random numbers come from the env's own `Rand` source, seeded in `Init` from `RunRandSeed` and the run number.
+
+The `fworld/fworld` subdirectory has a GUI for interactive testing: `go run ./fworld/fworld` (from the `envs` repo root).
+
 # Known Issues
 
 * The depth view scanner can see through non-H/V lines sometimes, if there is a "thin" diagonal aligned just so along its track.  use double-thick diagonal lines to be safe.

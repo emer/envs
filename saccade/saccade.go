@@ -2,21 +2,24 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package main
+// Package saccade generates object trajectories and periodic saccadic
+// eye movements in an abstract 2D visual world.
+package saccade
+
+//go:generate core generate -add-types
 
 import (
 	"fmt"
+	"image"
 	"log"
 	"math"
-	"math/rand"
 
-	"github.com/emer/emergent/env"
-	"github.com/emer/emergent/erand"
-	"github.com/emer/emergent/evec"
-	"github.com/emer/etable/etable"
-	"github.com/emer/etable/etensor"
-	"github.com/emer/etable/minmax"
-	"github.com/goki/mat32"
+	"cogentcore.org/core/math32"
+	"cogentcore.org/core/math32/minmax"
+	"cogentcore.org/lab/base/randx"
+	"cogentcore.org/lab/table"
+	"cogentcore.org/lab/tensor"
+	"github.com/emer/emergent/v2/env"
 )
 
 // Saccade implements saccading logic for generating visual saccades
@@ -25,104 +28,110 @@ import (
 // World size is defined as -1..1 in normalized units.
 type Saccade struct {
 
-	// range of trajectory lengths (time steps)
-	TrajLenRange minmax.Int `desc:"range of trajectory lengths (time steps)"`
+	// TrajLenRange is the range of trajectory lengths (time steps).
+	TrajLenRange minmax.Int
 
-	// range of fixation durations
-	FixDurRange minmax.Int `desc:"range of fixation durations"`
+	// FixDurRange is the range of fixation durations.
+	FixDurRange minmax.Int
 
-	// if true, randomize the object position at start of every trajectory -- this can be confusing for prediction however
-	RandObjPos bool `desc:"if true, randomize the object position at start of every trajectory -- this can be confusing for prediction however"`
+	// RandObjPos randomizes the object position at start of every
+	// trajectory: this can be confusing for prediction however.
+	RandObjPos bool
 
-	// maximum saccade size
-	SacGenMax float32 `desc:"maximum saccade size"`
+	// SacGenMax is the maximum saccade size.
+	SacGenMax float32
 
-	// maximum object velocity
-	VelGenMax float32 `desc:"maximum object velocity"`
+	// VelGenMax is the maximum object velocity.
+	VelGenMax float32
 
-	// probability of zero velocity object motion as a discrete option prior to computing random velocity
-	ZeroVelP float64 `desc:"probability of zero velocity object motion as a discrete option prior to computing random velocity"`
+	// ZeroVelP is the probability of zero velocity object motion as a
+	// discrete option prior to computing random velocity.
+	ZeroVelP float64
 
-	// edge around World to not look past
-	Margin float32 `desc:"edge around World to not look past"`
+	// Margin is the edge around World to not look past.
+	Margin float32
 
-	// size of view as proportion of -1..1 world size
-	ViewPct float32 `desc:"size of view as proportion of -1..1 world size"`
+	// ViewPct is the size of view as proportion of -1..1 world size.
+	ViewPct float32
 
-	// visualization size of world -- for debug visualization
-	WorldVisSz evec.Vec2i `desc:"visualization size of world -- for debug visualization"`
+	// WorldVisSz is the visualization size of world, for debug visualization.
+	WorldVisSz image.Point
 
-	// visualization size of view -- for debug visualization
-	ViewVisSz evec.Vec2i `desc:"visualization size of view -- for debug visualization"`
+	// ViewVisSz is the visualization size of view, for debug visualization.
+	ViewVisSz image.Point
 
-	// add rows to Table for each step (for debugging) -- else re-use 0
-	AddRows bool `desc:"add rows to Table for each step (for debugging) -- else re-use 0"`
+	// AddRows adds rows to Table for each step (for debugging); else re-use 0.
+	AddRows bool
 
-	// table showing visualization of state
-	Table *etable.Table `desc:"table showing visualization of state"`
+	// Table shows a visualization of the state.
+	Table *table.Table
 
-	// tensor state showing world position of obj
-	WorldTsr *etensor.Float32 `inactive:"+" desc:"tensor state showing world position of obj"`
+	// WorldTsr is a tensor showing the world position of obj.
+	WorldTsr *tensor.Float32 `edit:"-"`
 
-	// tensor state showing eye position
-	EyePosTsr *etensor.Float32 `inactive:"+" desc:"tensor state showing eye position"`
+	// EyePosTsr is a tensor showing the eye position.
+	EyePosTsr *tensor.Float32 `edit:"-"`
 
-	// tensor state showing saccade plan
-	SacPlanTsr *etensor.Float32 `inactive:"+" desc:"tensor state showing saccade plan"`
+	// SacPlanTsr is a tensor showing the saccade plan.
+	SacPlanTsr *tensor.Float32 `edit:"-"`
 
-	// tensor state showing view position of obj
-	ViewTsr *etensor.Float32 `inactive:"+" desc:"tensor state showing view position of obj"`
+	// ViewTsr is a tensor showing the view position of obj.
+	ViewTsr *tensor.Float32 `edit:"-"`
 
-	// current trajectory length
-	TrajLen int `inactive:"+" desc:"current trajectory length"`
+	// TrajLen is the current trajectory length.
+	TrajLen int `edit:"-"`
 
-	// current fixation duration
-	FixDur int `inactive:"+" desc:"current fixation duration"`
+	// FixDur is the current fixation duration.
+	FixDur int `edit:"-"`
 
-	// tick counter within trajectory, counts up from 0..TrajLen-1
-	Tick env.Ctr `inactive:"+" desc:"tick counter within trajectory, counts up from 0..TrajLen-1"`
+	// Tick counts up from 0..TrajLen-1 within the trajectory.
+	Tick env.Counter `edit:"-"`
 
-	// tick counter within current fixation
-	SacTick env.Ctr `inactive:"+" desc:"tick counter within current fixation"`
+	// SacTick counts ticks within the current fixation.
+	SacTick env.Counter `edit:"-"`
 
-	// World minus margin
-	World minmax.F32 `inactive:"+" desc:"World minus margin"`
+	// World is the world range minus margin.
+	World minmax.F32 `edit:"-"`
 
-	// View minus margin
-	View minmax.F32 `inactive:"+" desc:"View minus margin"`
+	// View is the view range minus margin.
+	View minmax.F32 `edit:"-"`
 
-	// object position, in world coordinates
-	ObjPos mat32.Vec2 `inactive:"+" desc:"object position, in world coordinates"`
+	// ObjPos is the object position, in world coordinates.
+	ObjPos math32.Vector2 `edit:"-"`
 
-	// object position, in view coordinates
-	ObjViewPos mat32.Vec2 `inactive:"+" desc:"object position, in view coordinates"`
+	// ObjViewPos is the object position, in view coordinates.
+	ObjViewPos math32.Vector2 `edit:"-"`
 
-	// object velocity, in world coordinates
-	ObjVel mat32.Vec2 `inactive:"+" desc:"object velocity, in world coordinates"`
+	// ObjVel is the object velocity, in world coordinates.
+	ObjVel math32.Vector2 `edit:"-"`
 
-	// next object position, in world coordinates
-	ObjPosNext mat32.Vec2 `inactive:"+" desc:"next object position, in world coordinates"`
+	// ObjPosNext is the next object position, in world coordinates.
+	ObjPosNext math32.Vector2 `edit:"-"`
 
-	// next object velocity, in world coordinates
-	ObjVelNext mat32.Vec2 `inactive:"+" desc:"next object velocity, in world coordinates"`
+	// ObjVelNext is the next object velocity, in world coordinates.
+	ObjVelNext math32.Vector2 `edit:"-"`
 
-	// eye position, in world coordinates
-	EyePos mat32.Vec2 `inactive:"+" desc:"eye position, in world coordinates"`
+	// EyePos is the eye position, in world coordinates.
+	EyePos math32.Vector2 `edit:"-"`
 
-	// eye movement plan, in world coordinates
-	SacPlan mat32.Vec2 `inactive:"+" desc:"eye movement plan, in world coordinates"`
+	// SacPlan is the eye movement plan, in world coordinates.
+	SacPlan math32.Vector2 `edit:"-"`
 
-	// current trial eye movement, in world coordinates
-	Saccade mat32.Vec2 `inactive:"+" desc:"current trial eye movement, in world coordinates"`
+	// Saccade is the current trial eye movement, in world coordinates.
+	Saccade math32.Vector2 `edit:"-"`
 
-	// true if new trajectory started on this trial
-	NewTraj bool `inactive:"+" desc:"true if new trajectory started on this trial"`
+	// NewTraj is true if a new trajectory started on this trial.
+	NewTraj bool `edit:"-"`
 
-	// true if new saccade was made on this trial
-	NewSac bool `inactive:"+" desc:"true if new saccade was made on this trial"`
+	// NewSac is true if a new saccade was made on this trial.
+	NewSac bool `edit:"-"`
 
-	// true if next trial will be a new trajectory
-	NewTrajNext bool `inactive:"+" desc:"true if next trial will be a new trajectory"`
+	// NewTrajNext is true if next trial will be a new trajectory.
+	NewTrajNext bool `edit:"-"`
+
+	// Rand is the random number generator. Uses the global
+	// generator if not set prior to Init.
+	Rand randx.Rand `display:"-"`
 }
 
 // Defaults sets generic defaults -- use ParamSet to override
@@ -135,128 +144,122 @@ func (sc *Saccade) Defaults() {
 	sc.ZeroVelP = 0
 	sc.Margin = 0.1
 	sc.ViewPct = 0.5
-	sc.WorldVisSz.Set(24, 24)
-	sc.ViewVisSz.Set(16, 16)
+	sc.WorldVisSz = image.Pt(24, 24)
+	sc.ViewVisSz = image.Pt(16, 16)
 }
 
 // Init must be called at start prior to generating saccades
 func (sc *Saccade) Init() {
+	if sc.Rand == nil {
+		sc.Rand = randx.NewGlobalRand()
+	}
 	sc.World.Max = 1 - sc.Margin
 	sc.World.Min = -1 + sc.Margin
 	sc.View.Max = sc.ViewPct - sc.Margin
 	sc.View.Min = -sc.ViewPct + sc.Margin
 	if sc.Table == nil {
-		sc.Table = &etable.Table{}
+		sc.Table = table.New("Saccade")
 		sc.ConfigTable(sc.Table)
-		yx := []string{"Y", "X"}
-		sc.WorldTsr = etensor.NewFloat32([]int{sc.WorldVisSz.Y, sc.WorldVisSz.X}, nil, yx)
-		sc.EyePosTsr = etensor.NewFloat32([]int{sc.WorldVisSz.Y, sc.WorldVisSz.X}, nil, yx)
-		sc.SacPlanTsr = etensor.NewFloat32([]int{sc.WorldVisSz.Y, sc.WorldVisSz.X}, nil, yx)
-		sc.ViewTsr = etensor.NewFloat32([]int{sc.ViewVisSz.Y, sc.ViewVisSz.X}, nil, yx)
+		sc.WorldTsr = tensor.NewFloat32(sc.WorldVisSz.Y, sc.WorldVisSz.X)
+		sc.EyePosTsr = tensor.NewFloat32(sc.WorldVisSz.Y, sc.WorldVisSz.X)
+		sc.SacPlanTsr = tensor.NewFloat32(sc.WorldVisSz.Y, sc.WorldVisSz.X)
+		sc.ViewTsr = tensor.NewFloat32(sc.ViewVisSz.Y, sc.ViewVisSz.X)
 	}
 	sc.Table.SetNumRows(1)
 	sc.Tick.Cur = -1 // will increment to 0
 	sc.NextTraj()    // start with a trajectory ready
-	sc.Tick.Scale = env.Tick
 	sc.Tick.Max = sc.TrajLen
-	sc.SacTick.Scale = env.Tick
 	sc.SacTick.Max = sc.FixDur
 	sc.SacTick.Cur = sc.SacTick.Max - 1 // ensure that we saccade next time
 }
 
-func (sc *Saccade) ConfigTable(dt *etable.Table) {
-	yx := []string{"Y", "X"}
-	sch := etable.Schema{
-		{"TrialName", etensor.STRING, nil, nil},
-		{"Tick", etensor.INT64, nil, nil},
-		{"SacTick", etensor.INT64, nil, nil},
-		{"World", etensor.FLOAT32, []int{sc.WorldVisSz.Y, sc.WorldVisSz.X}, yx},
-		{"Eye", etensor.FLOAT32, []int{sc.WorldVisSz.Y, sc.WorldVisSz.X}, yx},
-		{"Plan", etensor.FLOAT32, []int{sc.WorldVisSz.Y, sc.WorldVisSz.X}, yx},
-		{"View", etensor.FLOAT32, []int{sc.ViewVisSz.Y, sc.ViewVisSz.X}, yx},
-		{"ObjPos", etensor.FLOAT32, []int{2}, nil},
-		{"ObjViewPos", etensor.FLOAT32, []int{2}, nil},
-		{"ObjVel", etensor.FLOAT32, []int{2}, nil},
-		{"ObjPosNext", etensor.FLOAT32, []int{2}, nil},
-		{"EyePos", etensor.FLOAT32, []int{2}, nil},
-		{"SacPlan", etensor.FLOAT32, []int{2}, nil},
-		{"Saccade", etensor.FLOAT32, []int{2}, nil},
+// ConfigTable configures the given table to hold the saccade state.
+func (sc *Saccade) ConfigTable(dt *table.Table) {
+	dt.AddStringColumn("TrialName")
+	dt.AddIntColumn("Tick")
+	dt.AddIntColumn("SacTick")
+	dt.AddFloat32Column("World", sc.WorldVisSz.Y, sc.WorldVisSz.X)
+	dt.AddFloat32Column("Eye", sc.WorldVisSz.Y, sc.WorldVisSz.X)
+	dt.AddFloat32Column("Plan", sc.WorldVisSz.Y, sc.WorldVisSz.X)
+	dt.AddFloat32Column("View", sc.ViewVisSz.Y, sc.ViewVisSz.X)
+	for _, cn := range Vec2Columns {
+		dt.AddFloat32Column(cn, 2)
 	}
-	dt.SetFromSchema(sch, 0)
 }
 
-func (sc *Saccade) WriteToTable(dt *etable.Table) {
+// Vec2Columns are the names of the 2D vector state columns in the Table.
+var Vec2Columns = []string{"ObjPos", "ObjViewPos", "ObjVel", "ObjPosNext", "EyePos", "SacPlan", "Saccade"}
+
+// Vec2 returns the 2D vector state variable of given name (see [Vec2Columns]).
+func (sc *Saccade) Vec2(name string) math32.Vector2 {
+	switch name {
+	case "ObjPos":
+		return sc.ObjPos
+	case "ObjViewPos":
+		return sc.ObjViewPos
+	case "ObjVel":
+		return sc.ObjVel
+	case "ObjPosNext":
+		return sc.ObjPosNext
+	case "EyePos":
+		return sc.EyePos
+	case "SacPlan":
+		return sc.SacPlan
+	case "Saccade":
+		return sc.Saccade
+	}
+	return math32.Vector2{}
+}
+
+// SetVec2Row sets the X, Y values of v into the given column at row.
+func SetVec2Row(dt *table.Table, col string, row int, v math32.Vector2) {
+	cl := dt.Column(col)
+	cl.SetFloatRow(float64(v.X), row, 0)
+	cl.SetFloatRow(float64(v.Y), row, 1)
+}
+
+// setPos sets a 1 in tsr at the cell for normalized position (x,y),
+// where pos = scale * (p + off) * size.
+func setPos(tsr *tensor.Float32, name string, x, y, off, scale float32) {
+	tsr.SetZeros()
+	sy, sx := tsr.DimSize(0), tsr.DimSize(1)
+	opx := int(math.Floor(float64(scale * (x + off) * float32(sx))))
+	opy := int(math.Floor(float64(scale * (y + off) * float32(sy))))
+	if tsr.Shape().IndexIsValid(opy, opx) {
+		tsr.Set(1, opy, opx)
+	} else {
+		log.Printf("Saccade: %s index invalid: %v\n", name, []int{opy, opx})
+	}
+}
+
+// WriteToTable writes the current state to the table.
+func (sc *Saccade) WriteToTable(dt *table.Table) {
 	row := 0
 	if sc.AddRows {
-		row = dt.Rows
+		row = dt.NumRows()
 	}
 	dt.SetNumRows(row + 1)
 
 	nm := fmt.Sprintf("t %d, s %d, x %+4.2f, y %+4.2f", sc.Tick.Cur, sc.SacTick.Cur, sc.ObjPos.X, sc.ObjPos.Y)
 
-	dt.SetCellString("TrialName", row, nm)
-	dt.SetCellFloat("Tick", row, float64(sc.Tick.Cur))
-	dt.SetCellFloat("SacTick", row, float64(sc.SacTick.Cur))
+	dt.Column("TrialName").SetStringRow(nm, row, 0)
+	dt.Column("Tick").SetFloatRow(float64(sc.Tick.Cur), row, 0)
+	dt.Column("SacTick").SetFloatRow(float64(sc.SacTick.Cur), row, 0)
 
-	sc.WorldTsr.SetZeros()
-	opx := int(math.Floor(float64(0.5 * (sc.ObjPos.X + 1) * float32(sc.WorldVisSz.X))))
-	opy := int(math.Floor(float64(0.5 * (sc.ObjPos.Y + 1) * float32(sc.WorldVisSz.Y))))
-	idx := []int{opy, opx}
-	if sc.WorldTsr.IdxIsValid(idx) {
-		sc.WorldTsr.SetFloat(idx, 1)
-	} else {
-		log.Printf("Saccade: World index invalid: %v\n", idx)
+	setPos(sc.WorldTsr, "World", sc.ObjPos.X, sc.ObjPos.Y, 1, 0.5)
+	vs := 0.5 / sc.ViewPct
+	setPos(sc.ViewTsr, "View", sc.ObjViewPos.X, sc.ObjViewPos.Y, sc.ViewPct, vs)
+	setPos(sc.EyePosTsr, "EyePos", sc.EyePos.X, sc.EyePos.Y, 1, 0.5)
+	setPos(sc.SacPlanTsr, "SacPlan", sc.SacPlan.X, sc.SacPlan.Y, 1, 0.5)
+
+	dt.Column("World").SetRowTensor(sc.WorldTsr, row)
+	dt.Column("Eye").SetRowTensor(sc.EyePosTsr, row)
+	dt.Column("Plan").SetRowTensor(sc.SacPlanTsr, row)
+	dt.Column("View").SetRowTensor(sc.ViewTsr, row)
+
+	for _, cn := range Vec2Columns {
+		SetVec2Row(dt, cn, row, sc.Vec2(cn))
 	}
-
-	sc.ViewTsr.SetZeros()
-	opx = int(math.Floor(float64((0.5 * (sc.ObjViewPos.X + sc.ViewPct) / sc.ViewPct) * float32(sc.ViewVisSz.X))))
-	opy = int(math.Floor(float64((0.5 * (sc.ObjViewPos.Y + sc.ViewPct) / sc.ViewPct) * float32(sc.ViewVisSz.Y))))
-	idx = []int{opy, opx}
-	if sc.ViewTsr.IdxIsValid(idx) {
-		sc.ViewTsr.SetFloat(idx, 1)
-	} else {
-		log.Printf("Saccade: View index invalid: %v\n", idx)
-	}
-
-	sc.EyePosTsr.SetZeros()
-	opx = int(math.Floor(float64(0.5 * (sc.EyePos.X + 1) * float32(sc.WorldVisSz.X))))
-	opy = int(math.Floor(float64(0.5 * (sc.EyePos.Y + 1) * float32(sc.WorldVisSz.Y))))
-	idx = []int{opy, opx}
-	if sc.EyePosTsr.IdxIsValid(idx) {
-		sc.EyePosTsr.SetFloat(idx, 1)
-	} else {
-		log.Printf("Saccade: EyePos index invalid: %v\n", idx)
-	}
-
-	sc.SacPlanTsr.SetZeros()
-	opx = int(math.Floor(float64(0.5 * (sc.SacPlan.X + 1) * float32(sc.WorldVisSz.X))))
-	opy = int(math.Floor(float64(0.5 * (sc.SacPlan.Y + 1) * float32(sc.WorldVisSz.Y))))
-	idx = []int{opy, opx}
-	if sc.SacPlanTsr.IdxIsValid(idx) {
-		sc.SacPlanTsr.SetFloat(idx, 1)
-	} else {
-		log.Printf("Saccade: SacPlan index invalid: %v\n", idx)
-	}
-
-	dt.SetCellTensor("World", row, sc.WorldTsr)
-	dt.SetCellTensor("Eye", row, sc.EyePosTsr)
-	dt.SetCellTensor("Plan", row, sc.SacPlanTsr)
-	dt.SetCellTensor("View", row, sc.ViewTsr)
-
-	dt.SetCellTensorFloat1D("ObjPos", row, 0, float64(sc.ObjPos.X))
-	dt.SetCellTensorFloat1D("ObjPos", row, 1, float64(sc.ObjPos.Y))
-	dt.SetCellTensorFloat1D("ObjViewPos", row, 0, float64(sc.ObjViewPos.X))
-	dt.SetCellTensorFloat1D("ObjViewPos", row, 1, float64(sc.ObjViewPos.Y))
-	dt.SetCellTensorFloat1D("ObjVel", row, 0, float64(sc.ObjVel.X))
-	dt.SetCellTensorFloat1D("ObjVel", row, 1, float64(sc.ObjVel.Y))
-	dt.SetCellTensorFloat1D("ObjPosNext", row, 0, float64(sc.ObjPosNext.X))
-	dt.SetCellTensorFloat1D("ObjPosNext", row, 1, float64(sc.ObjPosNext.Y))
-	dt.SetCellTensorFloat1D("EyePos", row, 0, float64(sc.EyePos.X))
-	dt.SetCellTensorFloat1D("EyePos", row, 1, float64(sc.EyePos.Y))
-	dt.SetCellTensorFloat1D("SacPlan", row, 0, float64(sc.SacPlan.X))
-	dt.SetCellTensorFloat1D("SacPlan", row, 1, float64(sc.SacPlan.Y))
-	dt.SetCellTensorFloat1D("Saccade", row, 0, float64(sc.Saccade.X))
-	dt.SetCellTensorFloat1D("Saccade", row, 1, float64(sc.Saccade.Y))
 }
 
 func (sc *Saccade) LimitVel(vel, start, trials float32) float32 {
@@ -318,18 +321,18 @@ func (sc *Saccade) LimitSac(sacDev, start, objPos, objVel, trials float32) float
 
 // NextTraj computes the next object position and trajectory, at start of a new object sequence
 func (sc *Saccade) NextTraj() {
-	sc.TrajLen = sc.TrajLenRange.Min + rand.Intn(sc.TrajLenRange.Range()+1)
-	zeroVel := erand.BoolP(sc.ZeroVelP, -1)
+	sc.TrajLen = sc.TrajLenRange.Min + sc.Rand.Intn(sc.TrajLenRange.Range()+1)
+	zeroVel := randx.BoolP(sc.ZeroVelP, sc.Rand)
 	if sc.RandObjPos {
 		// note: resetting object position disrupts predictability..
-		sc.ObjPosNext.X = sc.World.Min + rand.Float32()*sc.World.Range()
-		sc.ObjPosNext.Y = sc.World.Min + rand.Float32()*sc.World.Range()
+		sc.ObjPosNext.X = sc.World.Min + sc.Rand.Float32()*sc.World.Range()
+		sc.ObjPosNext.Y = sc.World.Min + sc.Rand.Float32()*sc.World.Range()
 	}
 	if zeroVel {
 		sc.ObjVelNext.SetZero()
 	} else {
-		sc.ObjVelNext.X = -sc.VelGenMax + 2*rand.Float32()*sc.VelGenMax
-		sc.ObjVelNext.Y = -sc.VelGenMax + 2*rand.Float32()*sc.VelGenMax
+		sc.ObjVelNext.X = -sc.VelGenMax + 2*sc.Rand.Float32()*sc.VelGenMax
+		sc.ObjVelNext.Y = -sc.VelGenMax + 2*sc.Rand.Float32()*sc.VelGenMax
 		sc.ObjVelNext.X = sc.LimitVel(sc.ObjVelNext.X, sc.ObjPosNext.X, float32(sc.TrajLen))
 		sc.ObjVelNext.Y = sc.LimitVel(sc.ObjVelNext.Y, sc.ObjPosNext.Y, float32(sc.TrajLen))
 	}
@@ -340,16 +343,16 @@ func (sc *Saccade) NextTraj() {
 		sc.SacPlan = sc.ObjPosNext.Sub(sc.EyePos)
 	}
 	// saccade directly to position of new object at start -- set duration too
-	sc.FixDur = sc.FixDurRange.Min + rand.Intn(sc.FixDurRange.Range()+1)
+	sc.FixDur = sc.FixDurRange.Min + sc.Rand.Intn(sc.FixDurRange.Range()+1)
 	sc.SacTick.Cur = sc.SacTick.Max - 1 // ensure that we saccade next time
 	sc.NewTrajNext = true
 }
 
 // NextSaccade generates next saccade plan
 func (sc *Saccade) NextSaccade() {
-	sc.FixDur = sc.FixDurRange.Min + rand.Intn(sc.FixDurRange.Range()+1)
-	sc.SacPlan.X = -sc.SacGenMax + 2*rand.Float32()*sc.SacGenMax
-	sc.SacPlan.Y = -sc.SacGenMax + 2*rand.Float32()*sc.SacGenMax
+	sc.FixDur = sc.FixDurRange.Min + sc.Rand.Intn(sc.FixDurRange.Range()+1)
+	sc.SacPlan.X = -sc.SacGenMax + 2*sc.Rand.Float32()*sc.SacGenMax
+	sc.SacPlan.Y = -sc.SacGenMax + 2*sc.Rand.Float32()*sc.SacGenMax
 	sc.SacPlan.X = sc.LimitSac(sc.SacPlan.X, sc.EyePos.X, sc.ObjPosNext.X, sc.ObjVelNext.X, float32(sc.FixDur))
 	sc.SacPlan.Y = sc.LimitSac(sc.SacPlan.Y, sc.EyePos.Y, sc.ObjPosNext.Y, sc.ObjVelNext.Y, float32(sc.FixDur))
 }

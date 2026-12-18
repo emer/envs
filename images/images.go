@@ -2,61 +2,72 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package main
+package images
 
 import (
 	"fmt"
-	"log"
-	"math/rand"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/goki/ki/dirs"
+	"cogentcore.org/core/base/errors"
+	"cogentcore.org/core/base/fsx"
+	"cogentcore.org/lab/base/randx"
 )
 
 // Images implements management of lists of image files,
 // with category names or organized in directories by category.
 type Images struct {
+	// Path to image files: this should point to a directory that has files
+	// or subdirectories that then have image files in them.
+	Path string
 
-	// path to image files -- this should point to a directory that has files or subdirectories that then have image files in them
-	Path string `desc:"path to image files -- this should point to a directory that has files or subdirectories that then have image files in them"`
+	// Extensions of image files to find (lowercase)
+	Exts []string
 
-	// extensions of image files to find (lowercase)
-	Exts []string `desc:"extensions of image files to find (lowercase)"`
+	// CatSep is the separator in file name for category label.
+	// if empty then must have subdirs.
+	CatSep string
 
-	// separator in file name for category label -- if empty then must have subdirs
-	CatSep string `desc:"separator in file name for category label -- if empty then must have subdirs"`
+	// Split by item -- each file name has an item label after CatSep.
+	SplitByItm bool
 
-	// split by item -- each file name has an item label after CatSep
-	SplitByItm bool `desc:"split by item -- each file name has an item label after CatSep"`
+	// Number of testing images per category. If SplitByItem images are split by item id.
+	NTestPerCat int
 
-	// number of testing images per category -- if SplitByItem images are split by item id
-	NTestPerCat int `desc:"number of testing images per category -- if SplitByItem images are split by item id"`
+	// List of image categories.
+	Cats []string
 
-	// list of image categories
-	Cats []string `desc:"list of image categories"`
+	// CatMap is the map of categories to indexes in Cats list.
+	CatMap map[string]int
 
-	// map of categories to indexes in Cats list
-	CatMap map[string]int `desc:"map of categories to indexes in Cats list"`
+	// ImagesAll is the full list of images, organized by category
+	// (directory) and then filename.
+	ImagesAll [][]string
 
-	// full list of images, organized by category (directory) and then filename
-	ImagesAll [][]string `desc:"full list of images, organized by category (directory) and then filename"`
+	// ImagesTrain is the list of training images, organized by category
+	// (directory) and then filename.
+	ImagesTrain [][]string
 
-	// list of training images, organized by category (directory) and then filename
-	ImagesTrain [][]string `desc:"list of training images, organized by category (directory) and then filename"`
+	// ImagesTest is the list of testing images, organized by category
+	// (directory) and then filename.
+	ImagesTest [][]string
 
-	// list of testing images, organized by category (directory) and then filename
-	ImagesTest [][]string `desc:"list of testing images, organized by category (directory) and then filename"`
+	// FlatAlls is the flat list of all images, as cat/filename.ext
+	// Flats() makes from above data.
+	FlatAll []string
 
-	// flat list of all images, as cat/filename.ext -- Flats() makes from above
-	FlatAll []string `desc:"flat list of all images, as cat/filename.ext -- Flats() makes from above"`
+	// FlatTrain is the flat list of all training images, as cat/filename.ext.
+	// Flats() makes from above data.
+	FlatTrain []string
 
-	// flat list of all training images, as cat/filename.ext -- Flats() makes from above
-	FlatTrain []string `desc:"flat list of all training images, as cat/filename.ext -- Flats() makes from above"`
+	// FlatTest is the flat list of all testing images, as cat/filename.ext.
+	// Flats() makes from above data.
+	FlatTest []string
 
-	// flat list of all testing images, as cat/filename.ext -- Flats() makes from above
-	FlatTest []string `desc:"flat list of all testing images, as cat/filename.ext -- Flats() makes from above"`
+	// Rand is the random number generator, copied from the env in Init.
+	// If nil when splitting, the global random source is used.
+	Rand randx.Rand `display:"-"`
 }
 
 // SetPath sets path, with given extensions, and separator
@@ -66,7 +77,7 @@ func (im *Images) SetPath(path string, exts []string, catsep string) {
 	im.CatSep = catsep
 }
 
-// OpenPath opens list of images at given path, with given extensions, and separator
+// OpenPath opens list of images at given path, with given extensions
 func (im *Images) OpenPath(path string, exts []string, catsep string) error {
 	im.SetPath(path, exts, catsep)
 	if im.CatSep == "" {
@@ -77,18 +88,17 @@ func (im *Images) OpenPath(path string, exts []string, catsep string) error {
 
 // OpenDirs opens images at Path with subdirs for category names
 func (im *Images) OpenDirs() error {
-	im.Cats = dirs.Dirs(im.Path)
+	im.Cats = fsx.Dirs(im.Path)
 	nc := len(im.Cats)
 	if nc == 0 {
 		err := fmt.Errorf("Images.OpenDirs() -- no directories for categories in: %s", im.Path)
-		log.Println(err)
-		return err
+		return errors.Log(err)
 	}
 	im.ImagesAll = make([][]string, nc)
 	for ci := nc - 1; ci >= 0; ci-- {
 		cat := im.Cats[ci]
 		cp := filepath.Join(im.Path, cat)
-		fls := dirs.ExtFileNames(cp, im.Exts)
+		fls := fsx.Filenames(cp, im.Exts...)
 		if len(fls) == 0 {
 			im.Cats = append(im.Cats[:ci], im.Cats[ci+1:]...)
 			im.ImagesAll = append(im.ImagesAll[:ci], im.ImagesAll[ci+1:]...)
@@ -101,6 +111,7 @@ func (im *Images) OpenDirs() error {
 	return nil
 }
 
+// MakeCatMap makes the CatMap from Cats.
 func (im *Images) MakeCatMap() {
 	nc := len(im.Cats)
 	im.CatMap = make(map[string]int, nc)
@@ -109,15 +120,19 @@ func (im *Images) MakeCatMap() {
 	}
 }
 
+// Cat returns the category for given image file name,
+// which is the directory name if CatSep is empty, or the part
+// of the name before CatSep otherwise.
 func (im *Images) Cat(f string) string {
 	if im.CatSep == "" {
-		dir, _ := filepath.Split(f)
-		return dir
+		return filepath.Dir(f)
 	}
 	i := strings.Index(f, im.CatSep)
 	return f[:i]
 }
 
+// Item returns the item label for given image file name,
+// which is the part between the first and second CatSep.
 func (im *Images) Item(f string) string {
 	i := strings.Index(f, im.CatSep)
 	rf := f[i+1:]
@@ -127,12 +142,11 @@ func (im *Images) Item(f string) string {
 
 // OpenNames opens images at Path with category names in file names
 func (im *Images) OpenNames() error {
-	fls := dirs.ExtFileNames(im.Path, im.Exts)
+	fls := fsx.Filenames(im.Path, im.Exts...)
 	nf := len(fls)
 	if nf == 0 {
 		err := fmt.Errorf("Images.OpenNames() -- no image files in: %s", im.Path)
-		log.Println(err)
-		return err
+		return errors.Log(err)
 	}
 	sort.Strings(fls)
 	im.ImagesAll = make([][]string, 0)
@@ -156,8 +170,12 @@ func (im *Images) OpenNames() error {
 	return nil
 }
 
-// Split does the train / test split
+// Split does the train / test split.
+// Uses Rand if set, otherwise the global random number source.
 func (im *Images) Split() {
+	if im.Rand == nil {
+		im.Rand = randx.NewGlobalRand()
+	}
 	if im.SplitByItm {
 		im.SplitItems()
 	} else {
@@ -183,7 +201,7 @@ func (im *Images) SplitItems() {
 			itms[i] = it
 			i++
 		}
-		pi := rand.Perm(nitm)
+		pi := im.Rand.Perm(nitm)
 		ntst := im.NTestPerCat
 		if ntst >= nitm {
 			ntst = nitm / 2
@@ -218,7 +236,7 @@ func (im *Images) SplitNoItems() {
 			ntst = nitm / 2
 		}
 		ntrn := nitm - ntst
-		slist := rand.Perm(nitm)
+		slist := im.Rand.Perm(nitm)
 		for i := 0; i < ntrn; i++ {
 			im.ImagesTrain[ci] = append(im.ImagesTrain[ci], fls[slist[i]])
 		}
@@ -279,7 +297,7 @@ func (im *Images) DeleteCats(cats []string) {
 
 // SelectImages filters the list of images to those within given list of images (contains)
 func (im *Images) SelectImages(images []string) {
-	for ci, _ := range im.ImagesAll {
+	for ci := range im.ImagesAll {
 		ofcat := im.ImagesAll[ci]
 		no := len(ofcat)
 		for oi := no - 1; oi >= 0; oi-- {
@@ -295,6 +313,7 @@ func (im *Images) SelectImages(images []string) {
 				ofcat = append(ofcat[:oi], ofcat[oi+1:]...)
 			}
 		}
+		im.ImagesAll[ci] = ofcat
 	}
 	im.Split()
 	im.Flats()
@@ -302,7 +321,7 @@ func (im *Images) SelectImages(images []string) {
 
 // DeleteImages filters the list of images to exclude those within given list of images (contains)
 func (im *Images) DeleteImages(images []string) {
-	for ci, _ := range im.ImagesAll {
+	for ci := range im.ImagesAll {
 		ofcat := im.ImagesAll[ci]
 		no := len(ofcat)
 		for oi := no - 1; oi >= 0; oi-- {
@@ -318,6 +337,7 @@ func (im *Images) DeleteImages(images []string) {
 				ofcat = append(ofcat[:oi], ofcat[oi+1:]...)
 			}
 		}
+		im.ImagesAll[ci] = ofcat
 	}
 	im.Split()
 	im.Flats()
@@ -374,6 +394,8 @@ func (im *Images) UnFlat() {
 func (im *Images) ToTrainAll() {
 	nc := len(im.Cats)
 	im.ImagesAll = make([][]string, nc)
+
+	im.MakeCatMap()
 
 	for ci, fl := range im.ImagesTrain {
 		im.ImagesAll[ci] = append(im.ImagesAll[ci], fl...)

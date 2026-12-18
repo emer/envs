@@ -2,53 +2,85 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package main
+// Package obj3d manages lists of 3D object files organized in
+// category directories, with train / test splits.
+package obj3d
+
+//go:generate core generate -add-types
 
 import (
+	"embed"
+	"io/fs"
 	"fmt"
 	"log"
-	"math/rand"
 	"path/filepath"
 	"strings"
 
-	"github.com/emer/etable/etable"
-	"github.com/goki/gi/gi"
-	"github.com/goki/ki/dirs"
+	"cogentcore.org/core/base/errors"
+	"cogentcore.org/core/base/fsx"
+	"cogentcore.org/lab/base/randx"
+	"cogentcore.org/lab/table"
+	"cogentcore.org/lab/tensor"
 )
+
+//go:embed cu3d_obj_cat_props.csv
+var content embed.FS
+
+// CU3DCatPropsFile is the embedded file of category properties for the
+// CU3D object set, for use with [Obj3D.OpenCatPropsFS] and [Content].
+const CU3DCatPropsFile = "cu3d_obj_cat_props.csv"
+
+// Content has the embedded data files: [CU3DCatPropsFile].
+var Content = content
 
 // Obj3D implements management of lists of 3D objects, organized in directories
 // that provide the category names.
 type Obj3D struct {
 
-	// path to object files -- this should point to a directory that has subdirectories that then have .obj files in them
-	Path string `desc:"path to object files -- this should point to a directory that has subdirectories that then have .obj files in them"`
+	// Path to object files: this should point to a directory that has
+	// subdirectories that then have .obj files in them.
+	Path string
 
-	// number of testing items per category
-	NTestPerCat int `desc:"number of testing items per category"`
+	// NTestPerCat is the number of testing items per category.
+	NTestPerCat int
 
-	// list of object categories (directory name)
-	Cats []string `desc:"list of object categories (directory name)"`
+	// Cats is the list of object categories (directory name).
+	Cats []string
 
-	// full list of objects, organized by category (directory) and then filename
-	ObjFilesAll [][]string `desc:"full list of objects, organized by category (directory) and then filename"`
+	// ObjFilesAll is the full list of objects, organized by category
+	// (directory) and then filename.
+	ObjFilesAll [][]string
 
-	// list of training objects, organized by category (directory) and then filename
-	ObjFilesTrain [][]string `desc:"list of training objects, organized by category (directory) and then filename"`
+	// ObjFilesTrain is the list of training objects, organized by
+	// category (directory) and then filename.
+	ObjFilesTrain [][]string
 
-	// list of testing objects, organized by category (directory) and then filename
-	ObjFilesTest [][]string `desc:"list of testing objects, organized by category (directory) and then filename"`
+	// ObjFilesTest is the list of testing objects, organized by
+	// category (directory) and then filename.
+	ObjFilesTest [][]string
 
-	// properties for each object category, used for rendering: z_offset is extra offset to add to z-dimension (depth), for objects that are larger than others in total size, despite normalizing along individual axes.  y_rot_mirror is 1 (true) if the object has rough mirror symmetry when rotated around the Y (vertical) axis 180 deg.
-	ObjCatProps *etable.Table `desc:"properties for each object category, used for rendering: z_offset is extra offset to add to z-dimension (depth), for objects that are larger than others in total size, despite normalizing along individual axes.  y_rot_mirror is 1 (true) if the object has rough mirror symmetry when rotated around the Y (vertical) axis 180 deg."`
+	// ObjCatProps has properties for each object category, used for rendering:
+	// z_offset is extra offset to add to z-dimension (depth), for objects
+	// that are larger than others in total size, despite normalizing along
+	// individual axes.  y_rot_mirror is 1 (true) if the object has rough
+	// mirror symmetry when rotated around the Y (vertical) axis 180 deg.
+	ObjCatProps *table.Table
 
-	// flat list of all objects, as cat/filename.obj -- Flats() makes from above
-	FlatAll []string `desc:"flat list of all objects, as cat/filename.obj -- Flats() makes from above"`
+	// FlatAll is the flat list of all objects, as cat/filename.obj:
+	// Flats() makes from above.
+	FlatAll []string
 
-	// flat list of all training objects, as cat/filename.obj -- Flats() makes from above
-	FlatTrain []string `desc:"flat list of all training objects, as cat/filename.obj -- Flats() makes from above"`
+	// FlatTrain is the flat list of all training objects, as
+	// cat/filename.obj: Flats() makes from above.
+	FlatTrain []string
 
-	// flat list of all testing objects, as cat/filename.obj -- Flats() makes from above
-	FlatTest []string `desc:"flat list of all testing objects, as cat/filename.obj -- Flats() makes from above"`
+	// FlatTest is the flat list of all testing objects, as
+	// cat/filename.obj: Flats() makes from above.
+	FlatTest []string
+
+	// Rand is the random number generator used for the train / test split.
+	// Uses the global generator if not set.
+	Rand randx.Rand `display:"-"`
 }
 
 // OpenPath opens list of objs at given path
@@ -59,7 +91,7 @@ func (ob *Obj3D) OpenPath(path string) error {
 
 // Open opens at Path
 func (ob *Obj3D) Open() error {
-	ob.Cats = dirs.Dirs(ob.Path)
+	ob.Cats = fsx.Dirs(ob.Path)
 	nc := len(ob.Cats)
 	if nc == 0 {
 		err := fmt.Errorf("Obj3D.Open() -- no directories for categories in: %s", ob.Path)
@@ -70,7 +102,7 @@ func (ob *Obj3D) Open() error {
 	for ci := nc - 1; ci >= 0; ci-- {
 		cat := ob.Cats[ci]
 		cp := filepath.Join(ob.Path, cat)
-		fls := dirs.ExtFileNames(cp, []string{".obj"})
+		fls := fsx.Filenames(cp, ".obj")
 		if len(fls) == 0 {
 			ob.Cats = append(ob.Cats[:ci], ob.Cats[ci+1:]...)
 			ob.ObjFilesAll = append(ob.ObjFilesAll[:ci], ob.ObjFilesAll[ci+1:]...)
@@ -84,6 +116,9 @@ func (ob *Obj3D) Open() error {
 
 // Split does the train / test split
 func (ob *Obj3D) Split() {
+	if ob.Rand == nil {
+		ob.Rand = randx.NewGlobalRand()
+	}
 	nc := len(ob.ObjFilesAll)
 	ob.ObjFilesTrain = make([][]string, nc)
 	ob.ObjFilesTest = make([][]string, nc)
@@ -94,7 +129,7 @@ func (ob *Obj3D) Split() {
 			ntst = nitm / 2
 		}
 		ntrn := nitm - ntst
-		slist := rand.Perm(nitm)
+		slist := ob.Rand.Perm(nitm)
 		for i := 0; i < ntrn; i++ {
 			ob.ObjFilesTrain[ci] = append(ob.ObjFilesTrain[ci], fls[slist[i]])
 		}
@@ -109,8 +144,37 @@ func (ob *Obj3D) Split() {
 // typically expects z_offset and y_rot_mirror columns, but others can be added
 // for ad-hoc uses beyond (or instead) of those.
 func (ob *Obj3D) OpenCatProps(fname string) error {
-	ob.ObjCatProps = &etable.Table{}
-	return ob.ObjCatProps.OpenCSV(gi.FileName(fname), etable.Comma)
+	ob.ObjCatProps = table.New("ObjCatProps")
+	return errors.Log(ob.ObjCatProps.OpenCSV(fsx.Filename(fname), tensor.Comma))
+}
+
+// OpenCatPropsFS opens a table of category properties from given filesystem,
+// e.g., [Content] with [CU3DCatPropsFile].
+func (ob *Obj3D) OpenCatPropsFS(fsys fs.FS, fname string) error {
+	ob.ObjCatProps = table.New("ObjCatProps")
+	return errors.Log(ob.ObjCatProps.OpenFS(fsys, fname, tensor.Comma))
+}
+
+// CatProp returns the value of given property column for given category,
+// from [Obj3D.ObjCatProps]. Returns an error if not found.
+func (ob *Obj3D) CatProp(cat, prop string) (float64, error) {
+	if ob.ObjCatProps == nil {
+		return 0, errors.New("obj3d: ObjCatProps not opened")
+	}
+	cc, err := ob.ObjCatProps.ColumnTry("category")
+	if err != nil {
+		return 0, err
+	}
+	pc, err := ob.ObjCatProps.ColumnTry(prop)
+	if err != nil {
+		return 0, err
+	}
+	for i := range ob.ObjCatProps.NumRows() {
+		if cc.StringRow(i, 0) == cat {
+			return pc.FloatRow(i, 0), nil
+		}
+	}
+	return 0, fmt.Errorf("obj3d: category %q not found in ObjCatProps", cat)
 }
 
 // SelectCats filters the list of objs to those within given list of categories.

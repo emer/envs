@@ -2,6 +2,19 @@
 
 Obj3DSac generates renderings of 3D objects with saccadic eye movements.  Object is moved around using Sac positions relative to 0,0,0 origin and Camera is at 0,0,Z with rotations based on saccade movements.  Can save a table of saccade data plus image file names to use for offline training of models on a cluster using this code, or incorporate into an env for more dynamic uses.
 
+* `Obj3DSac` uses the `saccade` and `obj3d` packages, and renders with an offscreen `xyz` scene (no window needed).
+
+* `Obj3DSacEnv` is an `env.Env` that presents the saved renderings (from `data.tsv` in the save directory), with V1 filtering from [v1vision](https://github.com/emer/v1vision), processing `NData` trials in parallel. It is the same as the env in the axon `deepvision` sim (`obj3denv.go`).
+
+To run the GUI, or generate the full set of training images without it (into `images/train`, or `images/test` with `-test`):
+
+```bash
+go run ./obj3dsac/obj3dsac
+go run ./obj3dsac/obj3dsac -gen -epochs 1000 -trials 64
+```
+
+The objects are read from `~/ccn_images/CU3D_100_plus_models_obj` by default (see below).
+
 # Files
 
 This [google drive folder](https://drive.google.com/drive/folders/13Mi9aUlF1A3sx3JaofX-qzKlxGoViT86?usp=sharing) has rendered output and .obj input files for use in this env.

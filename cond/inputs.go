@@ -4,14 +4,14 @@
 
 package cond
 
-import "github.com/emer/etable/etensor"
+import "cogentcore.org/lab/tensor"
 
 var (
 	NUSs = 4
 
 	NStims = 12
 
-	MaxTime = 6
+	MaxTime = DefTicks + 3
 
 	USShape = []int{1, NUSs}
 
@@ -75,8 +75,8 @@ var (
 	}
 )
 
-// StimIdx returns index for given stimulus
-func StimIdx(stm string) int {
+// StimIndex returns index for given stimulus
+func StimIndex(stm string) int {
 	return Stims[stm]
 }
 
@@ -88,20 +88,20 @@ func StimYX(stidx int) []int {
 }
 
 // SetStim sets stimulus for given input, returns index
-func SetStim(tsr *etensor.Float32, nyrep int, stm string) int {
-	stidx := StimIdx(stm)
+func SetStim(tsr *tensor.Float32, nyrep int, stm string) int {
+	stidx := StimIndex(stm)
 	xy := StimYX(stidx)
 	xy = append(xy, 0)
 	xy = append(xy, 0)
 	for y := 0; y < nyrep; y++ {
 		xy[2] = y
-		tsr.Set(xy, 1)
+		tsr.Set(1, xy...)
 	}
 	return stidx
 }
 
-// ContextIdx returns index for given context
-func ContextIdx(ctx string) int {
+// ContextIndex returns index for given context
+func ContextIndex(ctx string) int {
 	return Contexts[ctx]
 }
 
@@ -113,21 +113,21 @@ func ContextYX(ctidx int) []int {
 }
 
 // SetContext sets context for given input
-func SetContext(tsr *etensor.Float32, nyrep int, ctx string) int {
-	ctidx := ContextIdx(ctx)
+func SetContext(tsr *tensor.Float32, nyrep int, ctx string) int {
+	ctidx := ContextIndex(ctx)
 	xy := ContextYX(ctidx)
 	xy = append(xy, 0)
 	xy = append(xy, 0)
 	for y := 0; y < nyrep; y++ {
 		xy[2] = y
-		tsr.Set(xy, 1)
+		tsr.Set(1, xy...)
 	}
 	return ctidx
 }
 
-// USTimeIdx returns index for US time based on stimulus, tick, start and end
+// USTimeIndex returns index for US time based on stimulus, tick, start and end
 // returns nil if not active.
-func USTimeIdx(stidx, tick, start, end int) []int {
+func USTimeIndex(stidx, tick, start, end int) []int {
 	tm := tick - start
 	if tm < 1 {
 		return nil
@@ -143,35 +143,35 @@ func USTimeIdx(stidx, tick, start, end int) []int {
 
 // SetUSTime sets USTime based on given values.
 // returns false if not set.
-func SetUSTime(tsr *etensor.Float32, nyrep, stidx, tick, start, end int) bool {
-	idx := USTimeIdx(stidx, tick, start, end)
+func SetUSTime(tsr *tensor.Float32, nyrep, stidx, tick, start, end int) bool {
+	idx := USTimeIndex(stidx, tick, start, end)
 	if idx == nil {
 		return false
 	}
 	for y := 0; y < nyrep; y++ {
 		idx[2] = y
-		tsr.Set(idx, 1)
+		tsr.Set(1, idx...)
 	}
 	return true
 }
 
 // SetTime sets Time input
-func SetTime(tsr *etensor.Float32, nyrep int, tick int) {
+func SetTime(tsr *tensor.Float32, nyrep int, tick int) {
 	if tick < 0 {
 		tick = 0
 	}
 	idx := []int{0, tick, 0, 0}
 	for y := 0; y < nyrep; y++ {
 		idx[2] = y
-		tsr.Set(idx, 1)
+		tsr.Set(1, idx...)
 	}
 }
 
 // SetUS sets US input
-func SetUS(tsr *etensor.Float32, nyrep int, pv int, mag float32) {
+func SetUS(tsr *tensor.Float32, nyrep int, pv int, mag float32) {
 	idx := []int{0, pv, 0, 0}
 	for y := 0; y < nyrep; y++ {
 		idx[2] = y
-		tsr.Set(idx, mag)
+		tsr.Set(mag, idx...)
 	}
 }

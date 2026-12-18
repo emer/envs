@@ -2,7 +2,11 @@
 
 The `obj3d` package manages lists of 3D object files to present, with shuffled order and train / test sets. 
 
-It looks for Wavefront .obj files in subdirectories organized by category names -- these .obj files can be loaded into a gi3d / eve scene for rendering.
+It looks for Wavefront .obj files in subdirectories organized by category names -- these .obj files can be loaded into an `xyz` scene for rendering (see `obj3dsac`).
+
+The category properties for the CU3D object set (`cu3d_obj_cat_props.csv`) are embedded: use `OpenCatPropsFS(obj3d.Content, obj3d.CU3DCatPropsFile)`. `objlists.go` has standard lists of categories and objects.
+
+`go run ./obj3d/obj3d` runs a GUI that shows the object lists.
 
 This example is useful for seeing how to generate lists of directories and files.
 

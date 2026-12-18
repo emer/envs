@@ -2,28 +2,39 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package main
+// Package obj3dsac generates renderings of 3D objects with saccadic eye
+// movements ([Obj3DSac]), and provides an env that presents the saved
+// renderings ([Obj3DSacEnv]).
+package obj3dsac
+
+//go:generate core generate -add-types
 
 import (
 	"fmt"
 	"image"
-	"log"
-	"math/rand"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/emer/emergent/env"
-	"github.com/emer/emergent/erand"
-	"github.com/emer/etable/etable"
-	"github.com/emer/etable/etensor"
-	"github.com/goki/gi/gi"
-	"github.com/goki/gi/gi3d"
-	"github.com/goki/ki/ki"
-	"github.com/goki/mat32"
-	"github.com/goki/vgpu/vgpu"
+	"cogentcore.org/core/base/errors"
+	"cogentcore.org/core/base/imagex"
+	"cogentcore.org/core/base/iox/jsonx"
+	"cogentcore.org/core/colors"
+	"cogentcore.org/core/math32"
+	"cogentcore.org/core/xyz"
+	_ "cogentcore.org/core/xyz/io/obj" // .obj file decoder
+	"cogentcore.org/lab/base/randx"
+	"cogentcore.org/lab/table"
+	"cogentcore.org/lab/tensor"
+	"github.com/emer/emergent/v2/env"
+	"github.com/emer/envs/v2/obj3d"
+	"github.com/emer/envs/v2/saccade"
 )
+
+// LogPrec is precision for saving float values in the data table.
+const LogPrec = 4
 
 // Obj3DSac generates renderings of 3D objects with saccadic eye movements.
 // Object is moved around using Sac positions relative to 0,0,0 origin
@@ -33,253 +44,237 @@ import (
 // incorporate into an env for more dynamic uses.
 type Obj3DSac struct {
 
-	// list of 3D objects
-	Objs Obj3D `desc:"list of 3D objects"`
+	// Objs is the list of 3D objects.
+	Objs obj3d.Obj3D
 
-	// saccade control
-	Sac Saccade `desc:"saccade control"`
+	// Sac is the saccade control.
+	Sac saccade.Saccade
 
-	// environment that loads rendered images
-	Env Obj3DSacEnv `desc:"environment that loads rendered images"`
+	// SaveDir is the base directory for saving files: train or test
+	// subdirectories are created within it.
+	SaveDir string
 
-	// if true, save images (in epoch-wise subdirs) and data.tsv file with saccade position data and image name, to images dir
-	SaveFiles bool `desc:"if true, save images (in epoch-wise subdirs) and data.tsv file with saccade position data and image name, to images dir"`
+	// SaveFiles saves images (in epoch-wise subdirs) and data.tsv file
+	// with saccade position data and image name, to SaveDir.
+	SaveFiles bool
 
-	// number of trials per epoch, for saving
-	NTrials int `desc:"number of trials per epoch, for saving"`
+	// NTrials is the number of trials per epoch, for saving.
+	NTrials int
 
-	// number of epochs
-	NEpcs int `desc:"number of epochs"`
+	// NEpcs is the number of epochs.
+	NEpcs int
 
-	// if saving, this is the trial-by-trial data
-	Table *etable.Table `desc:"if saving, this is the trial-by-trial data"`
+	// Train uses the training set of objects if true, else test.
+	Train bool
 
-	// if true, use training set of objects, else test
-	Train bool `desc:"if true, use training set of objects, else test"`
+	// Sequential presents objects in sequential order; else permuted.
+	Sequential bool
 
-	// if true, present in sequential order -- else permuted
-	Sequential bool `desc:"if true, present in sequential order -- else permuted"`
+	// FOV is the field of view for camera.
+	FOV float32
 
-	// field of view for camera
-	FOV float32 `desc:"field of view for camera"`
+	// ImgSize is the size of image to render.
+	ImgSize image.Point
 
-	// size of image to render
-	ImgSize image.Point `desc:"size of image to render"`
+	// CamPos is the camera position: object is positioned around 0,0,0.
+	CamPos math32.Vector3
 
-	// scale factor for viewing the image
-	ViewScale int `desc:"scale factor for viewing the image"`
+	// Background is the background color.
+	Background color.RGBA
 
-	// camera position -- object is positioned around 0,0,0
-	CamPos mat32.Vec3 `desc:"camera position -- object is positioned around 0,0,0"`
+	// ZOffScale multiplies the object XYtrg - XYsz to set Zoff
+	// to keep general size of objects about the same.
+	ZOffScale float32
 
-	// multiplies the object XYtrg - XYsz to set Zoff to keep general size of objects about the same
-	ZOffScale float32 `desc:"multiplies the object XYtrg - XYsz to set Zoff to keep general size of objects about the same"`
+	// ZOffXYtrg is the target XYsz for z offset scaling.
+	ZOffXYtrg float32
 
-	// target XYsz for z offset scaling
-	ZOffXYtrg float32 `desc:"target XYsz for z offset scaling"`
+	// XYPosScale is the multiplier for X,Y positions from saccade.
+	XYPosScale float32
 
-	// multiplier for X,Y positions from saccade
-	XYPosScale float32 `desc:"multiplier for X,Y positions from saccade"`
+	// Rot3D is how much to rotate along each axis, in degrees per step.
+	Rot3D math32.Vector3
 
-	// how much to rotate along each axis, in degrees per step
-	Rot3D mat32.Vec3 `desc:"how much to rotate along each axis, in degrees per step"`
+	// ObjIndex is the index in objs list of current object.
+	ObjIndex int
 
-	// index in objs list of current object
-	ObjIdx int `desc:"index in objs list of current object"`
+	// Order to present items (permuted or sequential).
+	Order []int
 
-	// order to present items (permuted or sequential)
-	Order []int `desc:"order to present items (permuted or sequential)"`
+	// CurObj is the current object to show.
+	CurObj string `edit:"-"`
 
-	// current object to show
-	CurObj string `inactive:"+" desc:"current object to show"`
+	// CurCat is the current category to show.
+	CurCat string `edit:"-"`
 
-	// current category to show
-	CurCat string `inactive:"+" desc:"current category to show"`
+	// CurXYsz is the current object XY size.
+	CurXYsz float32 `edit:"-"`
 
-	// current object XY size
-	CurXYsz float32 `inactive:"+" desc:"current object XY size"`
+	// CurZoff is the current Z offset based on XYsz and ZOff*.
+	CurZoff float32 `edit:"-"`
 
-	// current Z offset based on XYsz and ZOff*
-	CurZoff float32 `inactive:"+" desc:"current Z offset based on XYsz and ZOff*"`
+	// InitRot is the initial euler 3D rotation, in degrees.
+	InitRot math32.Vector3 `edit:"-"`
 
-	// initial euler 3D rotation, in degrees
-	InitRot mat32.Vec3 `inactive:"+" desc:"initial euler 3D rotation, in degrees"`
+	// RotVel is the 3D rotational velocity (degrees per step)
+	// for current object.
+	RotVel math32.Vector3 `edit:"-"`
 
-	// 3D rotational velocity (degrees per step) for current object
-	RotVel mat32.Vec3 `inactive:"+" desc:"3D rotational velocity (degrees per step) for current object"`
+	// CurRot is the current euler rotation.
+	CurRot math32.Vector3 `edit:"-"`
 
-	// current euler rotation
-	CurRot mat32.Vec3 `inactive:"+" desc:"current euler rotation"`
+	// Trial is the current trial, for saving.
+	Trial env.Counter `edit:"-"`
 
-	// current trial, for saving
-	Trial env.Ctr `inactive:"+" desc:"current trial, for saving"`
+	// Epoch is the current epoch, for saving.
+	Epoch env.Counter `edit:"-"`
 
-	// current epoch, for saving
-	Epoch env.Ctr `inactive:"+" desc:"current epoch, for saving"`
+	// CurSaveDir is the current directory to save files into
+	// (SaveDir/train or SaveDir/test).
+	CurSaveDir string `edit:"-"`
 
-	// name of current directory to save files into (images/train or images/test)
-	SaveDir string `inactive:"+" desc:"name of current directory to save files into (images/train or images/test)"`
+	// ImgFile is the name of the image file.
+	ImgFile string `edit:"-"`
 
-	// name of image file
-	ImgFile string `inactive:"+" desc:"name of image file"`
+	// Image is the current rendered image in specified size.
+	Image image.Image `display:"-"`
 
-	// [view: -] current rendered image in specified size
-	Image image.Image `view:"-" desc:"current rendered image in specified size"`
+	// Scene is the offscreen 3D scene.
+	Scene *xyz.Scene `display:"-"`
 
-	// [view: -] View of image (scaled up) as a bitmap
-	ViewImage *gi.Bitmap `view:"-" desc:"View of image (scaled up) as a bitmap"`
+	// Group holds the loaded object.
+	Group *xyz.Group `display:"-"`
 
-	// [view: -] 3D scene
-	Scene *gi3d.Scene `view:"-" desc:"3D scene"`
+	// Table has the current trial data, for saving.
+	Table *table.Table `display:"-"`
 
-	// [view: -] group holding loaded object
-	Group *gi3d.Group `view:"-" desc:"group holding loaded object"`
+	// File is the data.tsv save file.
+	File *os.File `display:"-"`
 
-	// [view: -] offscreen render buffer
-	Frame vgpu.RenderFrame `view:"-" desc:"offscreen render buffer"`
+	// StopNow is a flag to stop running.
+	StopNow bool `display:"-"`
 
-	// [view: -] save file
-	File *os.File `view:"-" desc:"save file"`
+	// IsRunning is true when running.
+	IsRunning bool `display:"-"`
 
-	// [view: -] flag to stop running
-	StopNow bool `view:"-" desc:"flag to stop running"`
-
-	// [view: -] true when running
-	IsRunning bool `view:"-" desc:"true when running"`
+	// Rand is the random number generator, shared with Objs and Sac.
+	// Uses the global generator if not set prior to Config.
+	Rand randx.Rand `display:"-"`
 }
 
 func (ob *Obj3DSac) Defaults() {
 	hdir, _ := os.UserHomeDir()
 	// see README.md for download info
-	path := filepath.Join(hdir, "ccn_images/CU3D_100_plus_models_obj")
-	ob.Objs.Path = path
+	ob.Objs.Path = filepath.Join(hdir, "ccn_images/CU3D_100_plus_models_obj")
 	ob.Objs.NTestPerCat = 2
-	ob.Objs.OpenCatProps("cu3d_obj_cat_props.csv")
+	ob.Objs.OpenCatPropsFS(obj3d.Content, obj3d.CU3DCatPropsFile)
 	ob.Sac.Defaults()
 	ob.Sac.TrajLenRange.Set(8, 8)
+	ob.SaveDir = "images"
 	ob.NTrials = 64
 	ob.NEpcs = 1000
 	ob.Train = true
 	ob.FOV = 50
 	ob.ImgSize = image.Point{256, 256}
-	ob.ViewScale = 2
 	ob.CamPos.Z = 3 // set to have object take about 1/2 of width of display overall
+	ob.Background = color.RGBA{103, 176, 255, 255} // sky blue
 	ob.ZOffScale = 2
 	ob.ZOffXYtrg = 0.6
 	ob.XYPosScale = 1.5
 	ob.Rot3D.Set(0, 5, 0.5)
-	ob.Trial.Scale = env.Trial
-	ob.Epoch.Scale = env.Epoch
-
-	ob.Env.Defaults()
 }
 
-func (ob *Obj3DSac) Config() {
-	ob.Sac.Init()
-	ob.Objs.Open()
-	// ob.Objs.DeleteCats(ObjsBigSlow) // avoid!
-	ob.Objs.SelectCats(Objs20)
-	ob.Objs.SelectObjs(Objs20orig) // not full
+// Config opens the objects, configures the scene and calls Init.
+func (ob *Obj3DSac) Config() error {
+	if ob.Rand == nil {
+		ob.Rand = randx.NewGlobalRand()
+	}
+	ob.Objs.Rand = ob.Rand
+	ob.Sac.Rand = ob.Rand
+	if err := ob.Objs.Open(); err != nil {
+		return err
+	}
+	// ob.Objs.DeleteCats(obj3d.ObjsBigSlow) // avoid!
+	ob.Objs.SelectCats(obj3d.Objs20)
+	ob.Objs.SelectObjs(obj3d.Objs20orig) // not full
+	if ob.Scene == nil {
+		ob.ConfigScene()
+	}
 	ob.Init()
+	return nil
 }
 
-// ConfigScene must be called with pointer to Scene that is created
-// in some form in GUI -- Scene must have access to a Window
-func (ob *Obj3DSac) ConfigScene(sc *gi3d.Scene) {
+// ConfigScene makes the offscreen Scene for rendering.
+func (ob *Obj3DSac) ConfigScene() {
+	sc := xyz.NewOffscreenScene()
 	ob.Scene = sc
-	sc.SetStretchMax()
-	sc.Defaults()
-	sc.BgColor.SetUInt8(103, 176, 255, 255) // sky blue
+	sc.SetSize(ob.ImgSize)
+	sc.Background = colors.Uniform(ob.Background)
 	sc.Camera.FOV = ob.FOV
 	sc.Camera.Pose.Pos = ob.CamPos
-	sc.Camera.LookAt(mat32.Vec3Zero, mat32.Vec3Y) // defaults to looking at origin
-	dir := gi3d.AddNewDirLight(sc, "dir", 1, gi3d.DirectSun)
+	sc.Camera.LookAt(math32.Vector3{}, math32.Vec3(0, 1, 0)) // defaults to looking at origin
+	dir := xyz.NewDirectional(sc, "dir", 1, xyz.DirectSun)
 	dir.Pos.Set(0, 1, 1) // default: 0,1,1 = above and behind us (we are at 0,0,X)
-	// dir = gi3d.AddNewDirLight(sc, "dir2", 1, gi3d.DirectSun)
-	// dir.Pos.Set(0, 1, 0) // directly above
-	ob.Group = gi3d.AddNewGroup(sc, sc, "obj-gp")
+	ob.Group = xyz.NewGroup(sc)
+	ob.Group.SetName("obj-gp")
 }
 
 // ObjList returns the object list to use (Train or Test)
 func (ob *Obj3DSac) ObjList() []string {
 	if ob.Train {
 		return ob.Objs.FlatTrain
-	} else {
-		return ob.Objs.FlatTest
 	}
+	return ob.Objs.FlatTest
 }
 
 // Init restarts counters
 func (ob *Obj3DSac) Init() {
-	ob.ObjIdx = -1
+	ob.ObjIndex = -1
 	nobj := len(ob.ObjList())
-	ob.Order = rand.Perm(nobj)
+	ob.Order = ob.Rand.Perm(nobj)
 	ob.Sac.Init()
 }
 
-// OpenObj opens object from file path -- relative to Objs.Path
+// OpenObj opens object from file path, relative to Objs.Path.
 func (ob *Obj3DSac) OpenObj(obj string) error {
 	fn := filepath.Join(ob.Objs.Path, obj)
 	sc := ob.Scene
-	updt := sc.UpdateStart()
-	var err error
-	ob.Group.DeleteChildren(true)
-	sc.DeleteMeshes()
-	sc.DeleteTextures()
-	ki.DelMgr.DestroyDeleted() // this is actually essential to prevent leaking memory!
+	ob.Group.DeleteChildren()
+	sc.ResetMeshes()
+	sc.Textures.Reset()
 	fmt.Printf("Epc: %d \t Trial: %d \t Opening object: %s\n", ob.Epoch.Cur, ob.Trial.Cur, fn)
-	_, err = sc.OpenNewObj(fn, ob.Group)
-	if err != nil {
-		log.Println(err)
-	}
-	sc.UpdateEnd(updt)
+	err := errors.Log(sc.OpenObj(fn, ob.Group))
+	sc.Rebuild()
 	sc.UpdateMeshBBox()
-	ob.CurXYsz = 0.5 * (ob.Group.MeshBBox.BBox.Max.X + ob.Group.MeshBBox.BBox.Max.Y)
+	bb := ob.Group.MeshBBox.BBox
+	ob.CurXYsz = 0.5 * (bb.Max.X + bb.Max.Y)
 	ob.CurZoff = ob.ZOffScale * (ob.ZOffXYtrg - ob.CurXYsz)
-	crows := ob.Objs.ObjCatProps.RowsByString("category", ob.CurCat, etable.Equals, etable.UseCase)
-	crow := crows[0]
-	// zoff := float32(ob.Objs.ObjCatProps.CellFloat("z_offset", crow))
-	ymirv := ob.Objs.ObjCatProps.CellFloat("y_rot_mirror", crow)
+	ymirv, _ := ob.Objs.CatProp(ob.CurCat, "y_rot_mirror")
 	ymir := ymirv != 0
-	yflip := erand.BoolP(.5, -1)
+	yflip := randx.BoolP(.5, ob.Rand)
 	if ymir && yflip {
 		ob.InitRot.Y = 180
 	} else {
 		ob.InitRot.Y = 0
 	}
-	ob.RotVel.Z = -ob.Rot3D.Z + 2*ob.Rot3D.Z*rand.Float32()
-	ob.RotVel.Y = -ob.Rot3D.Y + 2*ob.Rot3D.Y*rand.Float32()
+	ob.RotVel.Z = -ob.Rot3D.Z + 2*ob.Rot3D.Z*ob.Rand.Float32()
+	ob.RotVel.Y = -ob.Rot3D.Y + 2*ob.Rot3D.Y*ob.Rand.Float32()
 	return err
 }
 
 // Render generates image from current object, saving to Image
 func (ob *Obj3DSac) Render() error {
-	/*
-		frame := &ob.Frame
-		sc := ob.Scene
-		err := sc.ActivateOffFrame(frame, "objrend", ob.ImgSize, 4)
-		if err != nil {
-			return err
-		}
-		sc.RenderOffFrame()
-		(*frame).Rendered()
-
-		oswin.TheApp.RunOnMain(func() {
-			tex := (*frame).Texture()
-			tex.SetBotZero(true)
-			ob.Image = tex.GrabImage()
-		})
-		if ob.ViewImage != nil {
-			vwsz := ob.ImgSize.Mul(ob.ViewScale)
-			ob.ViewImage.SetImage(ob.Image, float32(vwsz.X), float32(vwsz.Y))
-		}
-	*/
+	img := ob.Scene.RenderGrabImage()
+	if img == nil {
+		return errors.New("obj3dsac: Render failed to get image")
+	}
+	ob.Image = img
 	return nil
 }
 
 // Position puts object into position according to saccade table
 func (ob *Obj3DSac) Position() {
-	op := mat32.Vec3{}
+	op := math32.Vector3{}
 	op.Z += ob.CurZoff
 	op.X += ob.Sac.ObjPos.X * ob.XYPosScale
 	op.Y += ob.Sac.ObjPos.Y * ob.XYPosScale
@@ -290,39 +285,40 @@ func (ob *Obj3DSac) Position() {
 
 // Fixate moves eyes to fixate on eye position
 func (ob *Obj3DSac) Fixate() {
-	sc := ob.Scene
-	trg := mat32.Vec3{}
+	trg := math32.Vector3{}
 	trg.X = ob.Sac.EyePos.X * ob.XYPosScale
 	trg.Y = ob.Sac.EyePos.Y * ob.XYPosScale
-	sc.Camera.LookAt(trg, mat32.Vec3Y)
+	ob.Scene.Camera.LookAt(trg, math32.Vec3(0, 1, 0))
 }
 
 // SetObj sets the current obj info based on flat list of objects
-func (ob *Obj3DSac) SetObj(list []string) {
-	if ob.ObjIdx >= len(list) {
-		ob.ObjIdx = 0
-		erand.PermuteInts(ob.Order)
+func (ob *Obj3DSac) SetObj(list []string) error {
+	if ob.ObjIndex >= len(list) {
+		ob.ObjIndex = 0
+		randx.PermuteInts(ob.Order, ob.Rand)
 	}
-	idx := ob.ObjIdx
+	idx := ob.ObjIndex
 	if !ob.Sequential {
-		idx = ob.Order[ob.ObjIdx]
+		idx = ob.Order[ob.ObjIndex]
 	}
 	ob.CurObj = list[idx]
 	ob.CurCat = strings.Split(ob.CurObj, "/")[0]
-	ob.OpenObj(ob.CurObj)
+	return ob.OpenObj(ob.CurObj)
 }
 
 // Step iterates to next item
 func (ob *Obj3DSac) Step() {
 	ob.Sac.Step()
-	if ob.Sac.NewTraj || ob.ObjIdx < 0 {
-		ob.ObjIdx++
-		ob.SetObj(ob.ObjList()) // wraps objidx
+	if ob.Sac.NewTraj || ob.ObjIndex < 0 {
+		ob.ObjIndex++
+		if err := ob.SetObj(ob.ObjList()); err != nil { // wraps objidx
+			ob.Stop()
+			return
+		}
 		if ob.Trial.Incr() {
 			if ob.Epoch.Incr() {
 				ob.Stop()
 				return
-
 			}
 		}
 	}
@@ -343,47 +339,42 @@ func (ob *Obj3DSac) Run() {
 	ob.Trial.Cur = -1 // gets inc to 0 at start
 	ob.Epoch.Init()
 
-	ob.Table = &etable.Table{}
+	ob.Table = table.New("Obj3DSacTable")
 	ob.ConfigTable(ob.Table)
 	ob.Table.SetNumRows(1) // just re-use same row.. fine..
 
 	if ob.Train {
-		ob.SaveDir = "images/train"
+		ob.CurSaveDir = filepath.Join(ob.SaveDir, "train")
 	} else {
-		ob.SaveDir = "images/test"
+		ob.CurSaveDir = filepath.Join(ob.SaveDir, "test")
 	}
 
 	var err error
-	os.MkdirAll(ob.SaveDir, 0755)
+	os.MkdirAll(ob.CurSaveDir, 0755)
 
-	ob.File, err = os.Create(filepath.Join(ob.SaveDir, "data.tsv"))
-	if err != nil {
-		log.Println(err)
+	ob.File, err = os.Create(filepath.Join(ob.CurSaveDir, "data.tsv"))
+	if errors.Log(err) != nil {
 		return
 	}
+	defer func() {
+		ob.File.Close()
+		ob.File = nil
+	}()
 
-	if ob.Train {
-		SaveListJSON(ob.Objs.FlatTrain, filepath.Join(ob.SaveDir, "objs.json"))
-	} else {
-		SaveListJSON(ob.Objs.FlatTest, filepath.Join(ob.SaveDir, "objs.json"))
-	}
-	SaveListJSON(ob.Objs.Cats, filepath.Join(ob.SaveDir, "cats.json"))
+	errors.Log(jsonx.Save(ob.ObjList(), filepath.Join(ob.CurSaveDir, "objs.json")))
+	errors.Log(jsonx.Save(ob.Objs.Cats, filepath.Join(ob.CurSaveDir, "cats.json")))
 
 	ob.SaveFiles = true
 	ob.IsRunning = true
 
-	vp := ob.Scene.Win.WinViewport2D()
-
 	for {
 		ob.Step()
-		// vp.FullRender2DTree()
 		if ob.StopNow {
 			ob.StopNow = false
 			break
 		}
 	}
 	ob.IsRunning = false
-	vp.FullRender2DTree()
 }
 
 // Stop tells the sim to stop running
@@ -391,30 +382,25 @@ func (ob *Obj3DSac) Stop() {
 	ob.StopNow = true
 }
 
-func (ob *Obj3DSac) ConfigTable(dt *etable.Table) {
-	dt.SetMetaData("name", "Obj3DSacTable")
-	dt.SetMetaData("desc", "table of obj3d data")
-	dt.SetMetaData("read-only", "true")
-	dt.SetMetaData("precision", strconv.Itoa(LogPrec))
+// ConfigTable configures the table for saving trial data.
+func (ob *Obj3DSac) ConfigTable(dt *table.Table) {
+	tensor.SetPrecision(dt, LogPrec)
 
-	sch := etable.Schema{
-		{"Epoch", etensor.INT64, nil, nil},
-		{"Trial", etensor.INT64, nil, nil},
-		{"Tick", etensor.INT64, nil, nil},
-		{"SacTick", etensor.INT64, nil, nil},
-		{"Cat", etensor.STRING, nil, nil},
-		{"Obj", etensor.STRING, nil, nil},
-		{"ImgFile", etensor.STRING, nil, nil},
-		{"ObjPos", etensor.FLOAT32, []int{2}, nil},
-		{"ObjViewPos", etensor.FLOAT32, []int{2}, nil},
-		{"ObjVel", etensor.FLOAT32, []int{2}, nil},
-		{"ObjPosNext", etensor.FLOAT32, []int{2}, nil},
-		{"ObjRot", etensor.FLOAT32, []int{3}, nil},
-		{"EyePos", etensor.FLOAT32, []int{2}, nil},
-		{"SacPlan", etensor.FLOAT32, []int{2}, nil},
-		{"Saccade", etensor.FLOAT32, []int{2}, nil},
-	}
-	dt.SetFromSchema(sch, 0)
+	dt.AddIntColumn("Epoch")
+	dt.AddIntColumn("Trial")
+	dt.AddIntColumn("Tick")
+	dt.AddIntColumn("SacTick")
+	dt.AddStringColumn("Cat")
+	dt.AddStringColumn("Obj")
+	dt.AddStringColumn("ImgFile")
+	dt.AddFloat32Column("ObjPos", 2)
+	dt.AddFloat32Column("ObjViewPos", 2)
+	dt.AddFloat32Column("ObjVel", 2)
+	dt.AddFloat32Column("ObjPosNext", 2)
+	dt.AddFloat32Column("ObjRot", 3)
+	dt.AddFloat32Column("EyePos", 2)
+	dt.AddFloat32Column("SacPlan", 2)
+	dt.AddFloat32Column("Saccade", 2)
 }
 
 // SaveTick saves the current tick, if saving
@@ -431,48 +417,43 @@ func (ob *Obj3DSac) SaveTick() {
 	obj := strings.Split(ob.CurObj, "/")[1]
 
 	epcdir := fmt.Sprintf("epc_%04d", epc)
-	imgdir := filepath.Join(ob.SaveDir, epcdir)
+	imgdir := filepath.Join(ob.CurSaveDir, epcdir)
 	os.MkdirAll(imgdir, 0755)
 
 	ob.ImgFile = fmt.Sprintf("%s/img_%04d_%03d_%d.jpg", epcdir, epc, trl, tick)
 
-	gi.SaveImage(filepath.Join(ob.SaveDir, ob.ImgFile), ob.Image)
+	errors.Log(imagex.Save(ob.Image, filepath.Join(ob.CurSaveDir, ob.ImgFile)))
 
 	dt := ob.Table
 	row := 0
 
-	dt.SetCellFloat("Epoch", row, float64(epc))
-	dt.SetCellFloat("Trial", row, float64(trl))
-	dt.SetCellFloat("Tick", row, float64(tick))
-	dt.SetCellFloat("SacTick", row, float64(sc.SacTick.Cur))
-	dt.SetCellString("Cat", row, ob.CurCat)
-	dt.SetCellString("Obj", row, obj)
-	dt.SetCellString("ImgFile", row, ob.ImgFile)
+	dt.Column("Epoch").SetFloatRow(float64(epc), row, 0)
+	dt.Column("Trial").SetFloatRow(float64(trl), row, 0)
+	dt.Column("Tick").SetFloatRow(float64(tick), row, 0)
+	dt.Column("SacTick").SetFloatRow(float64(sc.SacTick.Cur), row, 0)
+	dt.Column("Cat").SetStringRow(ob.CurCat, row, 0)
+	dt.Column("Obj").SetStringRow(obj, row, 0)
+	dt.Column("ImgFile").SetStringRow(ob.ImgFile, row, 0)
 
-	// this is from saccade.go:
-	dt.SetCellTensorFloat1D("ObjPos", row, 0, float64(sc.ObjPos.X))
-	dt.SetCellTensorFloat1D("ObjPos", row, 1, float64(sc.ObjPos.Y))
-	dt.SetCellTensorFloat1D("ObjViewPos", row, 0, float64(sc.ObjViewPos.X))
-	dt.SetCellTensorFloat1D("ObjViewPos", row, 1, float64(sc.ObjViewPos.Y))
-	dt.SetCellTensorFloat1D("ObjVel", row, 0, float64(sc.ObjVel.X))
-	dt.SetCellTensorFloat1D("ObjVel", row, 1, float64(sc.ObjVel.Y))
-	dt.SetCellTensorFloat1D("ObjPosNext", row, 0, float64(sc.ObjPosNext.X))
-	dt.SetCellTensorFloat1D("ObjPosNext", row, 1, float64(sc.ObjPosNext.Y))
-	dt.SetCellTensorFloat1D("EyePos", row, 0, float64(sc.EyePos.X))
-	dt.SetCellTensorFloat1D("EyePos", row, 1, float64(sc.EyePos.Y))
-	dt.SetCellTensorFloat1D("SacPlan", row, 0, float64(sc.SacPlan.X))
-	dt.SetCellTensorFloat1D("SacPlan", row, 1, float64(sc.SacPlan.Y))
-	dt.SetCellTensorFloat1D("Saccade", row, 0, float64(sc.Saccade.X))
-	dt.SetCellTensorFloat1D("Saccade", row, 1, float64(sc.Saccade.Y))
-
-	dt.SetCellTensorFloat1D("ObjRot", row, 0, float64(ob.CurRot.X))
-	dt.SetCellTensorFloat1D("ObjRot", row, 1, float64(ob.CurRot.Y))
-	dt.SetCellTensorFloat1D("ObjRot", row, 2, float64(ob.CurRot.Z))
+	for _, cn := range saccade.Vec2Columns {
+		if dt.ColumnIndex(cn) >= 0 {
+			saccade.SetVec2Row(dt, cn, row, sc.Vec2(cn))
+		}
+	}
+	rc := dt.Column("ObjRot")
+	rc.SetFloatRow(float64(ob.CurRot.X), row, 0)
+	rc.SetFloatRow(float64(ob.CurRot.Y), row, 1)
+	rc.SetFloatRow(float64(ob.CurRot.Z), row, 2)
 
 	if ob.File != nil {
 		if trl == 0 && epc == 0 && tick == 0 {
-			dt.WriteCSVHeaders(ob.File, etable.Tab)
+			dt.WriteCSVHeaders(ob.File, tensor.Tab)
 		}
-		dt.WriteCSVRow(ob.File, row, etable.Tab)
+		dt.WriteCSVRow(ob.File, row, tensor.Tab)
 	}
+}
+
+// String returns a description of the current state.
+func (ob *Obj3DSac) String() string {
+	return ob.CurObj + " tick: " + strconv.Itoa(ob.Sac.Tick.Cur)
 }
