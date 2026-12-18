@@ -9,3 +9,12 @@ Package `objmorph` makes 3D shape morphs between two objects without any point c
 The `objmorph/objmorph` GUI shows objects A and B and the morph between them in interactive 3D views, saves morph series, and computes the shape overlap of all pairs of objects (intersection over union of the normalized shapes), averaged by category and clustered, compared with the self-organized shape categories (`Alt1Cats`) from the axon deepvision model.
 
 The CU3D objects are expected at `~/ccn_images/CU3D_100_plus_models_obj`, as for obj3dsac.
+
+To generate a set of morphs without the GUI:
+
+```sh
+cd objmorph/objmorph
+go run . -gen -dir ~/ccn_images/CU3D_morphs
+```
+
+This makes morphs at T = .40, .45, .50, .55, .60 for each pair of categories (190 pairs, 950 morphs, about 1.8 GB at the default `-res 64`), using the pair of objects with the highest shape overlap per category pair (`-nper` for more; `-alt` for only pairs in different Alt1 categories). Each category pair is in a `catA-catB` subdirectory, and `morphs.tsv` indexes them all: Obj (file, relative to the directory), A, B, CatA, CatB, AltA, AltB, T, Overlap.

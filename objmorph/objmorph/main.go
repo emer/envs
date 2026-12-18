@@ -12,6 +12,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"image"
 	"os"
@@ -47,10 +48,37 @@ var Alt1Cats = map[string]string{
 }
 
 func main() {
+	gen := flag.Bool("gen", false, "generate morphs between all pairs of categories without the GUI")
+	dir := flag.String("dir", "morphs", "directory to save generated morphs into")
+	nper := flag.Int("nper", 1, "number of object pairs per category pair")
+	alt := flag.Bool("alt", false, "only generate pairs of categories in different Alt1 categories")
+	res := flag.Int("res", 0, "grid resolution (0 = default: 64 for -gen, which is plenty at the rendered size)")
+	flag.Parse()
+
 	gu := &GUI{}
 	if err := gu.Config(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if *res > 0 {
+		gu.Morph.Grid.Res = *res
+	}
+	if *gen {
+		if *res == 0 {
+			gu.Morph.Grid.Res = 64
+		}
+		gn := &GenParams{}
+		gn.Defaults()
+		gn.Dir = *dir
+		gn.NPerPair = *nper
+		gn.CrossAlt = *alt
+		ix, err := gu.Generate(gn)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("generated %d morphs in %s\n", ix.NumRows(), gn.Dir)
+		return
 	}
 	gu.Run()
 }
@@ -169,10 +197,20 @@ func (gu *GUI) Run() {
 	core.NewText(srow).SetText("T:")
 	gu.slider = core.NewSlider(srow).SetMin(0).SetMax(1).SetStep(0.05).SetValue(gu.Morph.T)
 	gu.slider.Styler(func(s *styles.Style) { s.Min.X.Dp(600) })
-	gu.slider.OnChange(func(e events.Event) {
+	// update the morph live while dragging (Input), skipping repeats
+	gu.slider.OnInput(func(e events.Event) {
+		if gu.slider.Value == gu.Morph.T {
+			return
+		}
 		gu.Morph.T = gu.slider.Value
-		gu.form.Update()
 		gu.UpdateMorph()
+	})
+	gu.slider.OnChange(func(e events.Event) {
+		if gu.slider.Value != gu.Morph.T {
+			gu.Morph.T = gu.slider.Value
+			gu.UpdateMorph()
+		}
+		gu.form.Update()
 	})
 
 	otab, _ := tv.NewTab("Overlaps")
