@@ -32,6 +32,9 @@ func TestRun(t *testing.T) {
 	ob.NTrials = 3
 	ob.NEpcs = 1
 	require.NoError(t, ob.Config())
+	assert.Len(t, ob.Objs.Cats, 20)
+	assert.Len(t, ob.Objs.FlatAll, 196) // Objs20orig, as in CU3D_100_20obj8inst_8tick4sac
+	assert.Len(t, ob.Objs.FlatTrain, 156)
 	ob.Run()
 
 	dir := filepath.Join(ob.SaveDir, "train")

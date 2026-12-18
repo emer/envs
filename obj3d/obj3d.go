@@ -10,10 +10,11 @@ package obj3d
 
 import (
 	"embed"
-	"io/fs"
 	"fmt"
+	"io/fs"
 	"log"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"cogentcore.org/core/base/errors"
@@ -225,48 +226,32 @@ func (ob *Obj3D) DeleteCats(cats []string) {
 
 // SelectObjs filters the list of objs to those within given list of objects (contains)
 func (ob *Obj3D) SelectObjs(objs []string) {
-	for ci, _ := range ob.ObjFilesAll {
-		ofcat := ob.ObjFilesAll[ci]
-		no := len(ofcat)
-		for oi := no - 1; oi >= 0; oi-- {
-			ofl := ofcat[oi]
-			sel := false
-			for _, cs := range objs {
-				if strings.Contains(ofl, cs) {
-					sel = true
-					break
-				}
-			}
-			if !sel {
-				ofcat = append(ofcat[:oi], ofcat[oi+1:]...)
-			}
-		}
+	for ci := range ob.ObjFilesAll {
+		ob.ObjFilesAll[ci] = slices.DeleteFunc(ob.ObjFilesAll[ci], func(ofl string) bool {
+			return !containsAny(ofl, objs)
+		})
 	}
 	ob.Split()
-	ob.Flats()
 }
 
 // DeleteObjs filters the list of objs to exclude those within given list of objects (contains)
 func (ob *Obj3D) DeleteObjs(objs []string) {
-	for ci, _ := range ob.ObjFilesAll {
-		ofcat := ob.ObjFilesAll[ci]
-		no := len(ofcat)
-		for oi := no - 1; oi >= 0; oi-- {
-			ofl := ofcat[oi]
-			del := false
-			for _, cs := range objs {
-				if strings.Contains(ofl, cs) {
-					del = true
-					break
-				}
-			}
-			if del {
-				ofcat = append(ofcat[:oi], ofcat[oi+1:]...)
-			}
-		}
+	for ci := range ob.ObjFilesAll {
+		ob.ObjFilesAll[ci] = slices.DeleteFunc(ob.ObjFilesAll[ci], func(ofl string) bool {
+			return containsAny(ofl, objs)
+		})
 	}
 	ob.Split()
-	ob.Flats()
+}
+
+// containsAny returns true if s contains any of the given strings.
+func containsAny(s string, strs []string) bool {
+	for _, cs := range strs {
+		if strings.Contains(s, cs) {
+			return true
+		}
+	}
+	return false
 }
 
 // Flats generates flat lists from categorized lists, in form categ/fname.obj
