@@ -4,7 +4,7 @@ Obj3DSac generates renderings of 3D objects with saccadic eye movements.  Object
 
 * `Obj3DSac` uses the `saccade` and `obj3d` packages, and renders with an offscreen `xyz` scene (no window needed).
 
-* `Obj3DSacEnv` is an `env.Env` that presents the saved renderings (from `data.tsv` in the save directory), with V1 filtering from [v1vision](https://github.com/emer/v1vision), processing `NData` trials in parallel. It is the same as the env in the axon `deepvision` sim (`obj3denv.go`).
+* `Env` is an `env.Env` that renders live, for `NData` trials in parallel (each with its own object and saccade sequence), with V1 filtering from [v1vision](https://github.com/emer/v1vision). It provides the same states as the [obj3dsac_cached](../obj3dsac_cached) env, which presents saved renderings (from `data.tsv` in the save directory), as used in the axon `deepvision` sim.
 
 To run the GUI, or generate the full set of training images without it (into `images/train`, or `images/test` with `-test`):
 

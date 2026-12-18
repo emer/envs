@@ -34,7 +34,7 @@ func TestSaccade(t *testing.T) {
 		assert.LessOrEqual(t, sc.ObjViewPos.Abs().Y, sc.ViewPct)
 	}
 	assert.Equal(t, 801, sc.Table.NumRows()) // Init leaves an empty first row
-	assert.Equal(t, 400, nsac) // FixDur = 2
+	assert.Equal(t, 400, nsac)               // FixDur = 2
 	wt := sc.Table.Column("World").RowTensor(800)
 	sum := 0.0
 	for i := range wt.Len() {

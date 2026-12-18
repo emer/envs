@@ -2,7 +2,12 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package obj3dsac
+// Package obj3dsac_cached provides an env that presents the saved
+// renderings of the obj3dsac generator (images plus data.tsv), as used
+// in the axon deepvision sim.
+package obj3dsac_cached
+
+//go:generate core generate -add-types
 
 import (
 	"fmt"
@@ -214,6 +219,12 @@ func (ev *Obj3DSacEnv) SetCtrs(st *TrialState, di int) int {
 	st.Obj = ev.Table.Column("Obj").StringRow(row, 0)
 	return row
 }
+
+// CurTick returns the current tick within the trajectory.
+func (ev *Obj3DSacEnv) CurTick() int { return ev.Tick.Cur }
+
+// TrialCat returns the category of the object for given data parallel index.
+func (ev *Obj3DSacEnv) TrialCat(di int) string { return ev.Trial(di).Cat }
 
 func (ev *Obj3DSacEnv) String() string {
 	return ev.TrialName(0)
