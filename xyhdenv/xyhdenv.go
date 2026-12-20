@@ -23,7 +23,7 @@ type XYHDEnv struct {
 	Name string
 
 	// description of this environment
-	Desc string
+	Doc string
 
 	// update display -- turn off to make it faster
 	Disp bool
@@ -165,7 +165,7 @@ func (ev *XYHDEnv) Label() string { return ev.Name }
 // Config configures the world
 func (ev *XYHDEnv) Config(ntrls int) {
 	ev.Name = "Demo"
-	ev.Desc = "Example world with xy coordinate system and head direction"
+	ev.Doc = "Example world with xy coordinate system and head direction"
 	ev.Mats = []string{"Empty", "Wall"}
 	ev.BarrierIdx = 1
 	ev.Acts = []string{"Left", "Right", "Forward"}

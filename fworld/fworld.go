@@ -24,7 +24,7 @@ type FWorld struct {
 	Name string
 
 	// description of this environment
-	Desc string
+	Doc string
 
 	// size of 2D world
 	Size math32.Vector2i
@@ -191,7 +191,7 @@ func (ev *FWorld) Label() string { return ev.Name }
 // Config configures the world
 func (ev *FWorld) Config(ntrls int) {
 	ev.Name = "Demo"
-	ev.Desc = "Example world with basic food / water / eat / drink actions"
+	ev.Doc = "Example world with basic food / water / eat / drink actions"
 	ev.Mats = []string{"Empty", "Wall", "Food", "Water", "FoodWas", "WaterWas"}
 	ev.BarrierIdx = 1
 	ev.Acts = []string{"Stay", "Left", "Right", "Forward", "Backward", "Eat", "Drink"}
