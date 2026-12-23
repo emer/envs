@@ -67,6 +67,15 @@ type Obj3DSac struct {
 	// Train uses the training set of objects if true, else test.
 	Train bool
 
+	// ObjFiles, if set, is the list of objects to present instead of
+	// the Objs training or test set, as cat/file.obj relative to
+	// ObjFilesPath. The category can be a pair of categories,
+	// as catA-catB (e.g., for morphs between objects).
+	ObjFiles []string
+
+	// ObjFilesPath is the directory for ObjFiles.
+	ObjFilesPath string
+
 	// Sequential presents objects in sequential order; else permuted.
 	Sequential bool
 
@@ -199,10 +208,21 @@ func (ob *Obj3DSac) ConfigScene() {
 
 // ObjList returns the object list to use (Train or Test)
 func (ob *Obj3DSac) ObjList() []string {
+	if len(ob.ObjFiles) > 0 {
+		return ob.ObjFiles
+	}
 	if ob.Train {
 		return ob.Objs.FlatTrain
 	}
 	return ob.Objs.FlatTest
+}
+
+// ObjPath returns the directory for the objects in ObjList.
+func (ob *Obj3DSac) ObjPath() string {
+	if len(ob.ObjFiles) > 0 {
+		return ob.ObjFilesPath
+	}
+	return ob.Objs.Path
 }
 
 // Init restarts counters
@@ -213,7 +233,7 @@ func (ob *Obj3DSac) Init() {
 	ob.Sac.Init()
 }
 
-// OpenObj opens object from file path, relative to Objs.Path,
+// OpenObj opens object from file path, relative to ObjPath,
 // replacing any existing object.
 func (ob *Obj3DSac) OpenObj(obj string) error {
 	sc := ob.Scene

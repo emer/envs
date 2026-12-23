@@ -43,8 +43,10 @@ type ObjState struct {
 	Group *xyz.Group `display:"-"`
 }
 
-// Open loads the given object (cat/file.obj, relative to ob.Objs.Path)
+// Open loads the given object (cat/file.obj, relative to ob.ObjPath)
 // into Group, and initializes the rotation parameters for it.
+// The y_rot_mirror category property allows a random 180 degree
+// rotation; for a catA-catB pair of categories, both must allow it.
 // Any existing children of Group should already have been deleted.
 // After all objects are loaded, the caller must call Scene.Rebuild
 // and then [ObjState.UpdateSize].
@@ -52,9 +54,12 @@ func (os *ObjState) Open(ob *Obj3DSac, obj string) error {
 	os.Obj = obj
 	os.Cat = strings.Split(obj, "/")[0]
 	sc := ob.Scene
-	err := errors.Log(sc.OpenObj(filepath.Join(ob.Objs.Path, obj), os.Group))
-	ymirv, _ := ob.Objs.CatProp(os.Cat, "y_rot_mirror")
-	ymir := ymirv != 0
+	err := errors.Log(sc.OpenObj(filepath.Join(ob.ObjPath(), obj), os.Group))
+	ymir := true
+	for _, cat := range strings.Split(os.Cat, "-") {
+		ymirv, _ := ob.Objs.CatProp(cat, "y_rot_mirror")
+		ymir = ymir && ymirv != 0
+	}
 	yflip := randx.BoolP(.5, ob.Rand)
 	if ymir && yflip {
 		os.InitRot.Y = 180
