@@ -18,3 +18,14 @@ go run . -gen -dir ~/ccn_images/CU3D_morphs
 ```
 
 This makes morphs at T = .40, .45, .50, .55, .60 for each pair of categories (190 pairs, 950 morphs, about 1.8 GB at the default `-res 64`), using the pair of objects with the highest shape overlap per category pair (`-nper` for more; `-alt` for only pairs in different Alt1 categories). Each category pair is in a `catA-catB` subdirectory, and `morphs.tsv` indexes them all: Obj (file, relative to the directory), A, B, CatA, CatB, AltA, AltB, T, Overlap.
+
+To generate controls for these morphs, with the objects A and B of each pair by themselves (T = 0 and 1):
+
+```sh
+go run . -controls ~/ccn_images/CU3D_morphs
+```
+
+There are two sets, in directories next to the morphs, each with a `morphs.tsv` in the same format, so they can be used in the same way (axon deepvision: `Env.MorphsDir`):
+
+* `CU3D_morphs_orig` has only the `morphs.tsv`, for the original objects, with paths relative to it, so `CU3D_100_plus_models_obj` must be in the same place relative to it.
+* `CU3D_morphs_remesh` has the objects made in the same way as the morphs, with the distance grids, to separate the effects of that from those of the morphing.

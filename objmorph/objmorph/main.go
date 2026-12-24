@@ -52,7 +52,8 @@ func main() {
 	dir := flag.String("dir", "morphs", "directory to save generated morphs into")
 	nper := flag.Int("nper", 1, "number of object pairs per category pair")
 	alt := flag.Bool("alt", false, "only generate pairs of categories in different Alt1 categories")
-	res := flag.Int("res", 0, "grid resolution (0 = default: 64 for -gen, which is plenty at the rendered size)")
+	res := flag.Int("res", 0, "grid resolution (0 = default: 64 for -gen and -controls, which is plenty at the rendered size)")
+	ctrl := flag.String("controls", "", "generate the controls (the objects of each pair by themselves) for the morphs in the given directory, into directories with _orig and _remesh added to its name, without the GUI")
 	flag.Parse()
 
 	gu := &GUI{}
@@ -63,10 +64,19 @@ func main() {
 	if *res > 0 {
 		gu.Morph.Grid.Res = *res
 	}
-	if *gen {
-		if *res == 0 {
-			gu.Morph.Grid.Res = 64
+	if (*gen || *ctrl != "") && *res == 0 {
+		gu.Morph.Grid.Res = 64
+	}
+	if *ctrl != "" {
+		n, err := GenControls(&gu.Morph, *ctrl)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
+		fmt.Printf("generated %d controls in %s_orig and _remesh\n", n, filepath.Clean(*ctrl))
+		return
+	}
+	if *gen {
 		gn := &GenParams{}
 		gn.Defaults()
 		gn.Dir = *dir
@@ -429,7 +439,7 @@ func (gu *GUI) Render(fname string) (image.Image, error) {
 // LoadPair loads the pair selected in the Pairs table.
 func (gu *GUI) LoadPair() {
 	dt := gu.Overlaps.Pairs
-	row := gu.pairs.SelectedIndex
+	row := gu.pairs.SelectedIndex()
 	if row < 0 || row >= dt.NumRows() {
 		core.MessageSnackbar(gu.body, "Select a row in the Overlaps Pairs table first")
 		return
